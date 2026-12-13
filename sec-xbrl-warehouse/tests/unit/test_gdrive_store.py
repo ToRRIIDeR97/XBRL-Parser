@@ -291,6 +291,7 @@ def test_gdrive_factory_and_production_validation() -> None:
 
 
 def test_gdrive_service_account_jwt_auth(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 

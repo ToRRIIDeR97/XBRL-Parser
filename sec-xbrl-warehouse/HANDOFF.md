@@ -36,13 +36,11 @@ Changes on branch `feat/gdrive-storage-and-optimizations`:
   in `api/app.py`, enabled `read_only: true` + `tmpfs` on `api`/`worker`/`worker-parse`/`admin`
   in `docker-compose.yml`, and expanded Arelle child credential scrubbing for all
   `XBRL_GDRIVE_*` / token / private-key settings and env vars.
-- Validation note: `compileall`, `ruff check` / `ruff format --check` on all 14
-  touched Python files, `scan_stubs.py` (0 markers), `node --check` + 3 frontend
-  tests, and 17 targeted unit tests (including all 6 `test_gdrive_store.py`, all 6
-  `test_object_store.py`, eviction/rehydration, and Compose/grant hardening tests)
-  passed on the host. Full `mypy src`, full `pytest -m "not integration"`, and
-  `RUN_XBRL_INTEGRATION=1 pytest -m integration` still need to be run with the
-  project Python 3.12 virtualenv and Docker Desktop running before merging.
+- Validation: `compileall`, `ruff check .`, `ruff format --check .` (200 files),
+  `mypy src` (93 source files), `scan_stubs.py` (0 markers), `pytest -m "not integration"`
+  (645 passed), `RUN_XBRL_INTEGRATION=1 pytest -m integration` (54 passed), and
+  `node --check` + 3 frontend tests all passed inside Docker against live
+  PostgreSQL, ClickHouse, and MinIO. No CI was started.
 
 ## Update — 22 October 2026
 

@@ -95,6 +95,7 @@ module = [
   "botocore.*",
   "bs4.*",
   "clickhouse_connect.*",
+  "cryptography.*",
   "edgar.*",
   "pyarrow.*",
   "pyarrow.parquet.*",

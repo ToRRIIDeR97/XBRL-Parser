@@ -138,7 +138,7 @@ def _sign_rs256(private_key_pem: str, payload: bytes) -> bytes:
     key = serialization.load_pem_private_key(private_key_pem.encode("utf-8"), password=None)
     if not isinstance(key, rsa.RSAPrivateKey):
         raise ConfigurationError("Google Drive service-account private_key must be RSA")
-    return key.sign(payload, padding.PKCS1v15(), hashes.SHA256())
+    return bytes(key.sign(payload, padding.PKCS1v15(), hashes.SHA256()))
 
 
 def _b64url(data: bytes) -> str:

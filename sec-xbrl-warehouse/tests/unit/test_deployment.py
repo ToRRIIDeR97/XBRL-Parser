@@ -116,3 +116,67 @@ def test_minio_source_delete_policy_is_opt_in_and_limited(tmp_path, retain):
         assert deletes[0]["Resource"] == [
             "arn:aws:s3:::test-bucket/bronze/*/filings/*/*/packages/sha256=*/package.zip"
         ]
+
+
+def test_containers_use_readonly_rootfs_and_narrow_clickhouse_api_grants():
+    services = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]
+    for name in ("api", "worker", "worker-parse", "admin"):
+        assert services[name]["read_only"] is True
+        assert "/tmp" in services[name]["tmpfs"]
+    assert "/app/data" in services["api"]["tmpfs"]
+
+    provision = Path("ops/provision/provision_identities.sh").read_text(encoding="utf-8")
+    assert "REVOKE SELECT ON ${db}.* FROM xbrl_api;" in provision
+    assert "GRANT SELECT ON ${db}.* TO xbrl_api;" not in provision
+    for relation in (
+        "v_xbrl_facts_latest",
+        "v_canonical_facts_latest",
+        "metric_series",
+        "companies",
+    ):
+        assert f"GRANT SELECT ON ${{db}}.{relation} TO xbrl_api;" in provision
+    assert "sec_numeric_facts TO xbrl_api" not in provision
+
+
+def test_gdrive_compose_override_and_arelle_secret_scrubbing():
+    from sec_xbrl_warehouse.config import Settings
+    from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import (
+        _CHILD_SECRET_ENV,
+        child_settings,
+    )
+
+    override_raw = Path("docker-compose.gdrive.yml").read_text(encoding="utf-8")
+    # PyYAML does not know Compose's `!override` tag; strip it for structural checks.
+    override = yaml.safe_load(override_raw.replace("!override", ""))["services"]
+    assert override["minio"]["profiles"] == ["minio-disabled"]
+    assert override["minio-init"]["profiles"] == ["minio-disabled"]
+    for name in ("worker", "worker-parse"):
+        assert override[name]["environment"]["XBRL_OBJECT_STORE_BACKEND"] == "gdrive"
+        assert override[name]["environment"]["XBRL_GDRIVE_PACKAGE_ONLY_DELETE"] == "true"
+        assert "minio" not in override[name]["depends_on"]
+    assert "minio" not in override["api"]["depends_on"]
+    assert "environment" not in override["api"]
+
+    scrubbed = child_settings(
+        Settings(
+            _env_file=None,
+            env="test",
+            object_store_backend="gdrive",
+            gdrive_root_folder_id="folder_123",
+            gdrive_client_id="cid",
+            gdrive_client_secret="csec",
+            gdrive_refresh_token="rtok",
+            gdrive_service_account_file=Path("sa.json"),
+        )
+    )
+    assert scrubbed.gdrive_root_folder_id is None
+    assert scrubbed.gdrive_client_id is None
+    assert scrubbed.gdrive_client_secret is None
+    assert scrubbed.gdrive_refresh_token is None
+    assert scrubbed.gdrive_service_account_file is None
+    for env_name in (
+        "XBRL_GDRIVE_CLIENT_SECRET",
+        "XBRL_GDRIVE_REFRESH_TOKEN",
+        "XBRL_GDRIVE_SERVICE_ACCOUNT_FILE",
+    ):
+        assert _CHILD_SECRET_ENV.search(env_name) is not None

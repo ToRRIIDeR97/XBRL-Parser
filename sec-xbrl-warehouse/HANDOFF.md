@@ -1,6 +1,50 @@
 # Engineering Handoff
 
-## Latest update — 22 October 2026
+## Latest update — 13 December 2026 (Google Drive object store + optimizations)
+
+> **ACTION REQUIRED FOR NEXT AGENT / OPERATOR (Google Drive folder location):**
+> Native Google Drive object storage (`XBRL_OBJECT_STORE_BACKEND=gdrive`) and
+> `docker-compose.gdrive.yml` are implemented, **but the Google Drive destination
+> folder has NOT been assigned yet**. Before starting workers or running `doctor`
+> in Google Drive mode, ask the operator for (or confirm) the target Google Drive
+> folder and set in the local git-ignored `.env`:
+> - `XBRL_OBJECT_STORE_BACKEND=gdrive`
+> - `XBRL_GDRIVE_ROOT_FOLDER_ID=<target Google Drive folder ID>` (the folder where
+>   all Bronze/Silver objects will be stored flat)
+> - Auth credentials: either OAuth2 (`XBRL_GDRIVE_CLIENT_ID`,
+>   `XBRL_GDRIVE_CLIENT_SECRET`, `XBRL_GDRIVE_REFRESH_TOKEN`, using `drive.file`
+>   scope) or a Workspace Shared Drive service account
+>   (`XBRL_GDRIVE_SERVICE_ACCOUNT_FILE`).
+>
+> Note: personal Gmail OAuth apps left in GCP "Testing" mode expire refresh tokens
+> every 7 days; publish the OAuth app or use a Workspace Shared Drive + service
+> account for unattended workers.
+
+Changes on branch `feat/gdrive-storage-and-optimizations`:
+- Added native `GoogleDriveObjectStore` (`infrastructure/storage/gdrive_store.py`)
+  and `docker-compose.gdrive.yml` (removes local `minio` and `minio-init`).
+- Added `storage evict-company <cik> [--yes]` and `storage rehydrate-company <cik> [--yes]`
+  (`infrastructure/storage/maintenance.py`, `postgres.py`, `cli.py`) to keep local
+  ClickHouse lean while retaining verified `.json.zst` extractions in Google Drive/S3.
+- Optimized `S3ObjectStore` writes from 4 S3 RPCs/object to 1 RPC/object in steady
+  state (measured 3.87× fewer RPCs / 3.71× faster at 2 ms RTT) and deduplicated
+  bounded streaming into `_write_bounded_stream`.
+- Added ClickHouse `CODEC(Delta, ZSTD(3))` / `CODEC(T64, ZSTD(3))` column codecs
+  and configurable `XBRL_PARQUET_ROW_GROUP_SIZE`.
+- Hardened security: narrowed `xbrl_api` ClickHouse grants in
+  `ops/provision/provision_identities.sh`, added HTTP security headers + strict CSP
+  in `api/app.py`, enabled `read_only: true` + `tmpfs` on `api`/`worker`/`worker-parse`/`admin`
+  in `docker-compose.yml`, and expanded Arelle child credential scrubbing for all
+  `XBRL_GDRIVE_*` / token / private-key settings and env vars.
+- Validation note: `compileall`, `ruff check` / `ruff format --check` on all 14
+  touched Python files, `scan_stubs.py` (0 markers), `node --check` + 3 frontend
+  tests, and 17 targeted unit tests (including all 6 `test_gdrive_store.py`, all 6
+  `test_object_store.py`, eviction/rehydration, and Compose/grant hardening tests)
+  passed on the host. Full `mypy src`, full `pytest -m "not integration"`, and
+  `RUN_XBRL_INTEGRATION=1 pytest -m integration` still need to be run with the
+  project Python 3.12 virtualenv and Docker Desktop running before merging.
+
+## Update — 22 October 2026
 
 The stock/filing explorer now supports source and exchange filters, paged filing
 history, regional acquisition guidance, and filing extraction summaries. Automatic

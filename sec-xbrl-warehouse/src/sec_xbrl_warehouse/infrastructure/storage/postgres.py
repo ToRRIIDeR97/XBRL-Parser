@@ -558,6 +558,59 @@ class PostgresControlRepository:
         async with self.sessions() as session:
             return [dict(row) for row in (await session.execute(statement)).mappings()]
 
+    async def company_extraction_checkpoints(self, cik: int) -> list[dict[str, Any]]:
+        """Latest completed saved extraction pointer per accession for one entity key."""
+        extracted, complete = (aliased(JobCheckpointRow) for _ in range(2))
+        statement = (
+            select(
+                extracted.payload.label("extract"),
+                complete.payload.label("complete"),
+            )
+            .select_from(IngestionJobRow)
+            .join(
+                extracted,
+                and_(
+                    extracted.job_id == IngestionJobRow.id,
+                    extracted.stage == "extract",
+                    extracted.checkpoint_key == "default",
+                ),
+            )
+            .join(
+                complete,
+                and_(
+                    complete.job_id == IngestionJobRow.id,
+                    complete.stage == "complete",
+                    complete.checkpoint_key == "default",
+                ),
+            )
+            .where(
+                IngestionJobRow.job_type.in_(
+                    (JobType.INGEST_FILING.value, JobType.PARSE_FILING.value)
+                ),
+                IngestionJobRow.state == JobState.COMPLETE.value,
+                complete.payload["cik"].astext == str(cik),
+            )
+            .order_by(IngestionJobRow.updated_at.desc())
+        )
+        latest: dict[str, dict[str, Any]] = {}
+        async with self.sessions() as session:
+            for row in (await session.execute(statement)).mappings():
+                done = dict(row["complete"])
+                ext = dict(row["extract"])
+                accession = str(done.get("accession", "")).strip()
+                revision = int(done.get("extraction_revision", 0))
+                if not accession or revision < 1:
+                    continue
+                previous = latest.get(accession)
+                if previous is None or revision > int(previous["extraction_revision"]):
+                    latest[accession] = {
+                        "accession": accession,
+                        "extraction_revision": revision,
+                        "object_key": str(ext.get("object_key", "")),
+                        "sha256": str(ext.get("sha256", "")),
+                    }
+        return [latest[key] for key in sorted(latest)]
+
     async def source_package_in_use(self, accession: str, exclude_job: UUID | None = None) -> bool:
         """Do not retire a package needed by another queued or active filing job."""
         statement = (

@@ -336,8 +336,8 @@ Paths are under `src/sec_xbrl_warehouse/` unless they start with a top-level fol
 | Query API | Component; API sequence; deployment; trust boundaries | `api/`, `query/service.py` |
 | Web UI and MCP server (API clients) | Component; API and company-search sequences; trust boundaries | `api/static/` (`index.html`, `style.css`, `app.mjs`, `explorer.mjs`); `mcp_server.py` (`TOOLS`, `WarehouseTools`) |
 | PostgreSQL | Component; deployment; job and artifact state machines | `infrastructure/storage/postgres.py`, `postgres_models.py`; `migrations/`; `ops/provision/` |
-| MinIO / S3 | Component; deployment; filing and bulk activity | `infrastructure/storage/object_store.py`, `parquet.py`, `extraction_io.py`; `minio-init` in `docker-compose.yml` |
-| Storage maintenance and optional source retirement | Deployment; source retention sequence | `infrastructure/storage/maintenance.py` (`delete_filing_source`, `prune_filing_sources`), `inventory.py`; `ingestion/incremental.py` (`_cleanup_source`); `postgres.py` (`completed_filing_sources`, `source_package_in_use`); `cli.py` `storage` commands |
+| MinIO / S3 / Google Drive | Component; deployment; filing and bulk activity | `infrastructure/storage/object_store.py`, `gdrive_store.py`, `parquet.py`, `extraction_io.py`; `minio-init` in `docker-compose.yml`; `docker-compose.gdrive.yml` |
+| Storage maintenance and optional source retirement | Deployment; source retention sequence | `infrastructure/storage/maintenance.py` (`delete_filing_source`, `prune_filing_sources`, `evict_company_from_clickhouse`, `rehydrate_company_from_object_store`), `inventory.py`; `ingestion/incremental.py` (`_cleanup_source`); `postgres.py` (`completed_filing_sources`, `company_extraction_checkpoints`, `source_package_in_use`); `cli.py` `storage` commands |
 | ClickHouse | Component; deployment; filing and API sequences | `infrastructure/storage/clickhouse.py`; `sql/clickhouse/`; `docker/clickhouse/` |
 | SEC EDGAR (external) | Component; deployment; filing sequence; trust boundaries | `config/sources.yml` |
 | filings.xbrl.org (external, ESEF) | Component; deployment; trust boundaries | `sources/esef.py` (`ESEF_POLICY`) |

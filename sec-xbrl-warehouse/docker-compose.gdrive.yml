@@ -1,0 +1,57 @@
+# Compose override for native Google Drive object storage (`XBRL_OBJECT_STORE_BACKEND=gdrive`).
+#
+# Removes local MinIO (`minio` and `minio-init`) so Bronze and Silver objects live
+# directly in Google Drive without local MinIO disk/RAM overhead:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gdrive.yml up -d postgres clickhouse
+#   docker compose -f docker-compose.yml -f docker-compose.gdrive.yml run --rm admin doctor
+#   docker compose -f docker-compose.yml -f docker-compose.gdrive.yml up -d api worker
+#
+# Note: `worker-parse` joins `default` here so the parent worker can read/write
+# Google Drive APIs; Arelle itself remains `XBRL_ARELLE_OFFLINE=true` and receives
+# scrubbed settings and environment variables with no Google Drive credentials.
+
+services:
+  minio:
+    profiles: ["minio-disabled"]
+
+  minio-init:
+    profiles: ["minio-disabled"]
+
+  api:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  worker:
+    environment:
+      XBRL_OBJECT_STORE_BACKEND: gdrive
+      XBRL_GDRIVE_PACKAGE_ONLY_DELETE: "true"
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  worker-parse:
+    environment:
+      XBRL_OBJECT_STORE_BACKEND: gdrive
+      XBRL_GDRIVE_PACKAGE_ONLY_DELETE: "true"
+    networks: !override [default, backend]
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  admin:
+    environment:
+      XBRL_OBJECT_STORE_BACKEND: gdrive
+      XBRL_GDRIVE_PACKAGE_ONLY_DELETE: "false"
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy

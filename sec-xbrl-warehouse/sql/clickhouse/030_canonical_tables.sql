@@ -8,8 +8,8 @@ CREATE TABLE IF NOT EXISTS {{database}}.canonical_facts
     canonical_fact_id FixedString(32),
     raw_fact_id FixedString(32),
     accession String,
-    cik UInt64,
-    filed_date Date,
+    cik UInt64 CODEC(T64, ZSTD(3)),
+    filed_date Date CODEC(Delta, ZSTD(3)),
     form LowCardinality(String),
     canonical_metric LowCardinality(String),
     normalized_value_decimal Nullable(Decimal256(18)),
@@ -22,10 +22,10 @@ CREATE TABLE IF NOT EXISTS {{database}}.canonical_facts
     period_instant Nullable(Date),
     dimensions_json String CODEC(ZSTD(6)),
     mapping_id UUID,
-    mapping_version UInt32,
+    mapping_version UInt32 CODEC(T64, ZSTD(3)),
     mapping_confidence Float32,
     mapping_explanation String CODEC(ZSTD(6)),
-    extraction_revision UInt32,
+    extraction_revision UInt32 CODEC(T64, ZSTD(3)),
     accepted_at Nullable(DateTime64(3, 'UTC')),
     concept_namespace Nullable(String),
     concept_qname Nullable(String),
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS {{database}}.canonical_facts
     fiscal_period LowCardinality(Nullable(String)),
     report_date Nullable(Date),
     _row_hash FixedString(32),
-    _ingested_at DateTime64(3, 'UTC'),
+    _ingested_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD(3)),
     INDEX idx_accession accession TYPE bloom_filter GRANULARITY 1
 )
 ENGINE = ReplacingMergeTree(mapping_version)

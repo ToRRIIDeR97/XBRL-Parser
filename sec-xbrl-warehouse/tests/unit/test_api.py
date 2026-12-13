@@ -467,3 +467,25 @@ def test_company_search_filters_source_and_exchange_before_limiting():
         with pytest.raises(ValueError):
             service.search_companies("aa", **kwargs)
     client.close()
+
+
+def test_api_sets_security_headers_and_csp():
+    warehouse = Warehouse()
+    app = create_app()
+    app.dependency_overrides[get_query_service] = lambda: QueryService(warehouse)
+    client = TestClient(app)
+
+    ui = client.get("/ui/")
+    assert ui.status_code == 200
+    assert ui.headers["x-content-type-options"] == "nosniff"
+    assert ui.headers["x-frame-options"] == "DENY"
+    assert ui.headers["referrer-policy"] == "no-referrer"
+    assert "camera=()" in ui.headers["permissions-policy"]
+    assert "script-src 'self'" in ui.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in ui.headers["content-security-policy"]
+
+    docs = client.get("/docs")
+    assert docs.status_code == 200
+    assert docs.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" not in docs.headers
+    client.close()

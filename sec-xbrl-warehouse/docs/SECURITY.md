@@ -121,16 +121,29 @@ Dated audit and hardening reports record how it got here; this file holds the cu
   contacted.
 - **The object store is trusted.** Manifest-cache and checkpoint verification detect
   corruption and mismatched reuse. They don't defend against a malicious storage administrator.
-  The bucket is versioned (noncurrent versions expire after 30 days), and the default worker policy cannot delete objects. With source retention disabled,
+  With MinIO/S3, the bucket is versioned (noncurrent versions expire after 30 days), and the default worker policy cannot delete objects. With source retention disabled,
   `minio-init` grants `s3:DeleteObject` only on
   `bronze/*/filings/*/*/packages/sha256=*/package.zip`. It never grants
   `s3:DeleteObjectVersion`, so the worker cannot purge old versions. A compromised
   worker can hide matching source ZIPs while that opt-in grant is active; extraction
   checkpoints, Parquet, manifests, quarantine and other keys remain outside its
   delete scope. See the [retention sequence](diagrams/sequence-source-retention.svg).
+- **Google Drive object storage (`XBRL_OBJECT_STORE_BACKEND=gdrive`).** `GoogleDriveObjectStore`
+  speaks HTTPS only to Google Drive/OAuth hosts (`oauth2.googleapis.com`,
+  `www.googleapis.com`, `upload.googleapis.com`), uses the narrow `drive.file` scope
+  (cannot read unrelated user files), verifies Drive's server-computed `sha256Checksum`,
+  and moves deleted files to Drive Trash (30-day recovery) rather than permanent purge.
+  `docker-compose.gdrive.yml` sets `XBRL_GDRIVE_PACKAGE_ONLY_DELETE=true` on workers so
+  workers can only trash checksum-addressed filing packages. Because `worker-parse` must
+  reach Google Drive to read packages and write Silver objects in Drive mode,
+  `docker-compose.gdrive.yml` attaches `worker-parse` to `default` as well as `backend`;
+  Arelle itself remains `XBRL_ARELLE_OFFLINE=true` and its child process scrubs all
+  `XBRL_GDRIVE_*`, `*REFRESH_TOKEN*`, `*PRIVATE_KEY*`, and `*CREDENTIALS*` variables and
+  settings. `api` never receives Google Drive credentials.
 - **The Arelle child parses untrusted XML and has no credentials.** It gets settings
-  with the database, object-store, and API secrets blanked and removes credential
-  variables (`*PASSWORD*`, `*SECRET*`, `*DSN*`, `*API_KEY*`, `*ACCESS_KEY*`) from its
+  with the database, object-store, Google Drive, and API secrets blanked and removes credential
+  variables (`*PASSWORD*`, `*SECRET*`, `*DSN*`, `*API_KEY*`, `*ACCESS_KEY*`,
+  `*REFRESH_TOKEN*`, `*PRIVATE_KEY*`, `*CREDENTIALS*`, `*GDRIVE*`) from its
   own environment. Its initial process environment is inherited from the worker, so
   the worker containers carry only least-privilege identities (below).
 - **The parse worker has no internet route.** `worker-parse` is only on the internal
@@ -155,7 +168,10 @@ Dated audit and hardening reports record how it got here; this file holds the cu
   `Authorization: Bearer <key>`, compared in constant time. That includes `/docs`,
   `/metrics`, and queries. The UI page contains no data; its `/v1` requests send the
   key the user types, which the browser keeps in that origin's `localStorage`. The
-  page renders API values as text only, never as HTML. Without a key the API
+  page renders API values as text only, never as HTML. Every API and `/ui` response sets
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy`, and a strict `Content-Security-Policy` (`script-src 'self'`,
+  `frame-ancestors 'none'`; `/docs` and `/redoc` omit the strict CSP so Swagger UI loads). Without a key the API
   is unauthenticated and is safe only on loopback, so `api serve` refuses a
   non-loopback bind without a key unless `XBRL_API_ALLOW_UNAUTHENTICATED_REMOTE=true`
   (Compose sets it: the container binds `0.0.0.0` behind a `127.0.0.1`-only port).
@@ -246,8 +262,9 @@ SEC contact identity, and the integrity of stored artifacts and lineage.
   sources follow the same rule with their own policy rate and their own lock
   (`SourceEgressLock`, `xbrl:<source>-egress`), so the SEC sender and, say, an ESEF
   sender run side by side without sharing a limit.
-- The `api`, `worker`, and `worker-parse` containers run the application image as
-  UID/GID `10001:10001` with all capabilities dropped and `no-new-privileges`. The
+- The `api`, `worker`, `worker-parse`, and `admin` containers run the application image as
+  UID/GID `10001:10001` with `read_only: true` root filesystems (`tmpfs` on `/tmp` and
+  `/home/xbrl`, plus `/app/data` on `api`), all capabilities dropped, and `no-new-privileges`. The
   third-party storage and monitoring images keep their own defaults. Host ports bind
   to `127.0.0.1`.
 - Disk reserve checks (`XBRL_DISK_RESERVE_BYTES`) pause claims and downloads
@@ -282,11 +299,14 @@ bounded object restores. The full gates are listed in the root `AGENTS.md`.
 
 ## Before public exposure
 
-The provisioning script grants `xbrl_api` `SELECT` on the whole warehouse database
-(all public SEC data). Today `QueryService` reads only `v_xbrl_facts_latest`,
-`v_canonical_facts_latest`, `metric_series`, and `companies`; narrow the grant to those
-if direct ClickHouse readers shouldn't see the rest. Replace every development
-password (`XBRL_ENV=production` refuses them) and supply them from a secret manager.
+The provisioning script (`ops/provision/provision_identities.sh`) revokes wildcard
+`SELECT ON ${db}.*` from `xbrl_api` and grants `SELECT` only on the API views
+(`v_xbrl_facts_latest`, `v_canonical_facts_latest`, `v_statement_lines_latest`,
+`v_cover_pages_latest`, `v_segment_facts_latest`, `v_text_blocks_latest`,
+`v_filing_concepts_latest`), `metric_series`, `companies`, and their backing XBRL
+tables—keeping raw bulk `sec_*` tables and unqueried raw tables outside `xbrl_api`'s
+grant. Replace every development password (`XBRL_ENV=production` refuses them) and
+supply them from a secret manager.
 
 
 Public exposure also needs production authentication, a dedicated bounded ClickHouse

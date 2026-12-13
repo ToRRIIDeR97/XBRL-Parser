@@ -6,7 +6,7 @@
 CREATE TABLE IF NOT EXISTS {{database}}.xbrl_contexts
 (
     accession String,
-    cik UInt64,
+    cik UInt64 CODEC(T64, ZSTD(3)),
     context_id String,
     context_hash FixedString(32),
     entity_scheme String,
@@ -19,9 +19,9 @@ CREATE TABLE IF NOT EXISTS {{database}}.xbrl_contexts
     segment_xml Nullable(String) CODEC(ZSTD(6)),
     scenario_xml Nullable(String) CODEC(ZSTD(6)),
     source_document String,
-    extraction_revision UInt32,
+    extraction_revision UInt32 CODEC(T64, ZSTD(3)),
     _row_hash FixedString(32),
-    _ingested_at DateTime64(3, 'UTC')
+    _ingested_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD(3))
 )
 ENGINE = ReplacingMergeTree(extraction_revision)
 PARTITION BY toUInt16OrZero(substring(accession, 12, 2))
@@ -45,9 +45,9 @@ CREATE TABLE IF NOT EXISTS {{database}}.xbrl_concepts
     labels_json String CODEC(ZSTD(6)),
     documentation Nullable(String) CODEC(ZSTD(6)),
     references_json Nullable(String) CODEC(ZSTD(6)),
-    extraction_revision UInt32,
+    extraction_revision UInt32 CODEC(T64, ZSTD(3)),
     _row_hash FixedString(32),
-    _ingested_at DateTime64(3, 'UTC')
+    _ingested_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD(3))
 )
 ENGINE = ReplacingMergeTree(extraction_revision)
 ORDER BY (accession, extraction_revision, concept_namespace, concept_name)
@@ -57,10 +57,10 @@ CREATE TABLE IF NOT EXISTS {{database}}.xbrl_facts
 (
     fact_id FixedString(32),
     accession String,
-    cik UInt64,
+    cik UInt64 CODEC(T64, ZSTD(3)),
     company_name String,
     form LowCardinality(String),
-    filed_date Date,
+    filed_date Date CODEC(Delta, ZSTD(3)),
     fiscal_year Nullable(Int16),
     fiscal_period LowCardinality(Nullable(String)),
     accepted_at Nullable(DateTime64(3, 'UTC')),
@@ -92,16 +92,16 @@ CREATE TABLE IF NOT EXISTS {{database}}.xbrl_facts
     dimensions_json String CODEC(ZSTD(6)),
     dimension_hash FixedString(32),
     tuple_path Nullable(String),
-    duplicate_ordinal UInt16,
+    duplicate_ordinal UInt16 CODEC(T64, ZSTD(3)),
     duplicate_set_hash FixedString(32),
     footnote_ids Array(FixedString(32)),
     source_document String,
     source_fact_id Nullable(String),
     source_attributes_json String DEFAULT '{}' CODEC(ZSTD(6)),
     value_kind LowCardinality(String) DEFAULT 'text',
-    extraction_revision UInt32,
+    extraction_revision UInt32 CODEC(T64, ZSTD(3)),
     _row_hash FixedString(32),
-    _ingested_at DateTime64(3, 'UTC'),
+    _ingested_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD(3)),
     INDEX idx_accession accession TYPE bloom_filter GRANULARITY 1
 )
 ENGINE = ReplacingMergeTree(extraction_revision)
@@ -129,9 +129,9 @@ CREATE TABLE IF NOT EXISTS {{database}}.xbrl_relationships
     context_element LowCardinality(Nullable(String)),
     attributes_json Nullable(String) CODEC(ZSTD(6)),
     source_document Nullable(String),
-    extraction_revision UInt32,
+    extraction_revision UInt32 CODEC(T64, ZSTD(3)),
     _row_hash FixedString(32),
-    _ingested_at DateTime64(3, 'UTC')
+    _ingested_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD(3))
 )
 ENGINE = ReplacingMergeTree(extraction_revision)
 ORDER BY (accession, extraction_revision, network_type, link_role_uri, from_qname, to_qname, relationship_id)
@@ -146,9 +146,9 @@ CREATE TABLE IF NOT EXISTS {{database}}.xbrl_footnotes
     text String CODEC(ZSTD(6)),
     html Nullable(String) CODEC(ZSTD(6)),
     linked_fact_ids Array(FixedString(32)),
-    extraction_revision UInt32,
+    extraction_revision UInt32 CODEC(T64, ZSTD(3)),
     _row_hash FixedString(32),
-    _ingested_at DateTime64(3, 'UTC')
+    _ingested_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD(3))
 )
 ENGINE = ReplacingMergeTree(extraction_revision)
 ORDER BY (accession, extraction_revision, footnote_id)

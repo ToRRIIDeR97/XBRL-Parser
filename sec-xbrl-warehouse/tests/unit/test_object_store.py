@@ -200,3 +200,46 @@ def test_s3_bounded_stream_preserves_existing_destination(
 
     assert destination.read_bytes() == b"existing"
     assert client.last_body is not None and client.last_body.closed
+
+
+def test_s3_writes_skip_redundant_head_calls_when_put_returns_etag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FastS3(_FakeS3):
+        def __init__(self) -> None:
+            super().__init__()
+            self.head_bucket_calls = 0
+
+        def head_bucket(self, **kwargs: object) -> dict[str, object]:
+            self.head_bucket_calls += 1
+            return super().head_bucket(**kwargs)
+
+        def put_object(
+            self,
+            *,
+            Key: str,
+            Body: object,
+            Metadata: dict[str, str],
+            IfNoneMatch: str,
+            **kwargs: object,
+        ) -> dict[str, str]:
+            super().put_object(
+                Key=Key, Body=Body, Metadata=Metadata, IfNoneMatch=IfNoneMatch, **kwargs
+            )
+            return {"ETag": '"fast-etag"'}
+
+    client = _FastS3()
+    monkeypatch.setattr(
+        "sec_xbrl_warehouse.infrastructure.storage.object_store.boto3.client",
+        lambda *args, **kwargs: client,
+    )
+    store = S3ObjectStore(Settings(env="test"))
+    stored = store.put_bytes(b"abc", "a.bin")
+    assert stored.etag == "fast-etag"
+    source = tmp_path / "b.bin"
+    source.write_bytes(b"def")
+    stored_file = store.put_file(source, "b.bin")
+    assert stored_file.etag == "fast-etag"
+    # Bucket verified once, and zero head_object round-trips on fresh keys.
+    assert client.head_bucket_calls == 1
+    assert client.head_object_calls == 0

@@ -829,7 +829,10 @@ class _ArelleChild:
 
 # Settings and environment variables the parser child must not hold: it parses
 # untrusted filings, so it gets no database, object-store, or API credentials.
-_CHILD_SECRET_ENV = re.compile(r"(PASSWORD|SECRET|DSN|API_KEY|ACCESS_KEY)", re.IGNORECASE)
+_CHILD_SECRET_ENV = re.compile(
+    r"(PASSWORD|SECRET|DSN|API_KEY|ACCESS_KEY|REFRESH_TOKEN|PRIVATE_KEY|CREDENTIALS|GDRIVE)",
+    re.IGNORECASE,
+)
 
 
 def child_settings(settings: Settings) -> Settings:
@@ -840,6 +843,11 @@ def child_settings(settings: Settings) -> Settings:
             "clickhouse_password": SecretStr(""),
             "object_store_access_key": "",
             "object_store_secret_key": SecretStr(""),
+            "gdrive_root_folder_id": None,
+            "gdrive_client_id": None,
+            "gdrive_client_secret": None,
+            "gdrive_refresh_token": None,
+            "gdrive_service_account_file": None,
             "api_key": None,
             "api_clickhouse_password": None,
             "edinet_api_key": None,

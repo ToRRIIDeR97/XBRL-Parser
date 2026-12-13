@@ -56,6 +56,7 @@ class ParquetBatchWriter:
                     if self.settings.parquet_compression == "none"
                     else self.settings.parquet_compression,
                     compression_level=self.settings.parquet_compression_level,
+                    row_group_size=self.settings.parquet_row_group_size,
                     use_dictionary=True,
                     write_statistics=True,
                 )

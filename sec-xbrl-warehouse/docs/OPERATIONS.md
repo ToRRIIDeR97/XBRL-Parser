@@ -689,6 +689,36 @@ need the `admin` service (the worker identities can't delete):
   when its saved extraction is still in the object store; `xbrl_extractions`, silver
   Parquet, and the saved extraction keep its lineage. Run it after a re-extraction is
   verified, not during one.
+- `storage evict-company <cik> [--yes]` deletes a company's local ClickHouse rows
+  (all revisioned tables, `xbrl_extractions`, and `metric_series`) **only** for
+  filings whose verified saved extraction exists in object storage, leaving
+  PostgreSQL, `companies`, and durable Bronze/Silver objects intact.
+- `storage rehydrate-company <cik> [--yes]` downloads a company's evicted saved
+  extractions from object storage (e.g. Google Drive), verifies each SHA-256, reloads
+  and republishes them into local ClickHouse, and queues a `rebuild_series` job.
+
+### Google Drive object storage (low local disk mode)
+
+To store Bronze and Silver objects directly in Google Drive without running local
+MinIO, set `XBRL_OBJECT_STORE_BACKEND=gdrive`, `XBRL_GDRIVE_ROOT_FOLDER_ID`, and
+either OAuth2 refresh-token credentials (`XBRL_GDRIVE_CLIENT_ID`,
+`XBRL_GDRIVE_CLIENT_SECRET`, `XBRL_GDRIVE_REFRESH_TOKEN`) or a service-account JSON
+path (`XBRL_GDRIVE_SERVICE_ACCOUNT_FILE`) in `.env`, then launch Compose with the
+Google Drive override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gdrive.yml up -d postgres clickhouse
+docker compose -f docker-compose.yml -f docker-compose.gdrive.yml run --rm admin doctor
+docker compose -f docker-compose.yml -f docker-compose.gdrive.yml up -d api worker
+```
+
+Objects are stored flat inside `XBRL_GDRIVE_ROOT_FOLDER_ID` (indexed by hashed key in
+`appProperties` and exact key in `description`) so Google Drive never accumulates
+nested folder trees. Pair with `XBRL_RETAIN_FILING_SOURCE_FILES=false` and
+`storage evict-company` / `storage rehydrate-company` to keep local ClickHouse small.
+Personal Gmail OAuth apps in Google Cloud "Testing" mode expire refresh tokens every
+7 days; publish the OAuth app or use a Workspace Shared Drive + service account for
+unattended long-running workers.
 
 ## Recovery
 

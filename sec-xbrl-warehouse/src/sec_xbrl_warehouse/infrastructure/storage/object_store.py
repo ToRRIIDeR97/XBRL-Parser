@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -12,6 +11,10 @@ from botocore.exceptions import ClientError
 from sec_xbrl_warehouse.config import Settings
 from sec_xbrl_warehouse.domain.models import StoredObject
 from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
+from sec_xbrl_warehouse.infrastructure.storage.gdrive_store import (
+    GoogleDriveObjectStore,
+    _write_bounded_stream,
+)
 from sec_xbrl_warehouse.infrastructure.storage.hashing import sha256_bytes, sha256_file
 
 
@@ -84,30 +87,25 @@ class LocalObjectStore:
         if not source.is_file():
             raise FileNotFoundError(key)
         source_size = source.stat().st_size
-        if max_bytes is not None and source_size > max_bytes:
-            raise ArtifactIntegrityError(f"Object exceeds configured byte limit: {key}")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
-            temporary = Path(handle.name)
-        digest = hashlib.sha256()
-        total = 0
-        try:
-            with source.open("rb") as source_stream, temporary.open("wb") as target:
+
+        def _chunks() -> Iterator[bytes]:
+            with source.open("rb") as source_stream:
                 while chunk := source_stream.read(1024 * 1024):
-                    if max_bytes is not None and total + len(chunk) > max_bytes:
-                        raise ArtifactIntegrityError(f"Object exceeds configured byte limit: {key}")
-                    target.write(chunk)
-                    digest.update(chunk)
-                    total += len(chunk)
-            shutil.copystat(source, temporary)
-            temporary.replace(destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+                    yield chunk
+
+        total, actual = _write_bounded_stream(
+            _chunks(),
+            destination,
+            key=key,
+            max_bytes=max_bytes,
+            expected_length=source_size,
+        )
+        shutil.copystat(source, destination)
         return StoredObject(
             bucket=self.bucket,
             key=key,
             size_bytes=total,
-            checksum_sha256=digest.hexdigest(),
+            checksum_sha256=actual,
             local_path=destination,
         )
 
@@ -168,6 +166,7 @@ class S3ObjectStore:
 
     def __init__(self, settings: Settings) -> None:
         self.bucket = settings.object_store_bucket
+        self._bucket_verified = False
         self.client = boto3.client(
             "s3",
             endpoint_url=settings.object_store_endpoint,
@@ -178,6 +177,8 @@ class S3ObjectStore:
         )
 
     def ensure_bucket(self) -> None:
+        if self._bucket_verified:
+            return
         try:
             self.client.head_bucket(Bucket=self.bucket)
         except ClientError as exc:
@@ -186,6 +187,7 @@ class S3ObjectStore:
             if status != 404 and code not in {"404", "NoSuchBucket", "NotFound"}:
                 raise
             self.client.create_bucket(Bucket=self.bucket)
+        self._bucket_verified = True
 
     def exists(self, key: str) -> bool:
         try:
@@ -211,74 +213,49 @@ class S3ObjectStore:
             raise ArtifactIntegrityError(
                 f"Object checksum mismatch for {source}: expected {expected_sha256}, got {sha256}"
             )
-
-        if self.exists(key):
-            head = self.client.head_object(Bucket=self.bucket, Key=key)
-            existing_sha = head.get("Metadata", {}).get("sha256")
-            if existing_sha != sha256:
-                raise ArtifactIntegrityError(
-                    f"Immutable object key already contains different bytes: {key}"
-                )
-        else:
-            object_metadata = {"sha256": sha256, **(metadata or {})}
-            self._put_file_once(source, key, object_metadata, sha256)
-        head = self.client.head_object(Bucket=self.bucket, Key=key)
+        size_bytes = source.stat().st_size
+        object_metadata = {"sha256": sha256, **(metadata or {})}
+        etag, confirmed_size = self._put_file_once(source, key, object_metadata, sha256, size_bytes)
         return StoredObject(
             bucket=self.bucket,
             key=key,
-            size_bytes=int(head["ContentLength"]),
+            size_bytes=confirmed_size,
             checksum_sha256=sha256,
-            etag=str(head.get("ETag", "")).strip('"') or None,
+            etag=etag,
         )
 
     def get_file(
         self, key: str, destination: Path, *, max_bytes: int | None = None
     ) -> StoredObject:
         _validate_max_bytes(max_bytes)
-        destination.parent.mkdir(parents=True, exist_ok=True)
         response = self.client.get_object(Bucket=self.bucket, Key=key)
         body = response["Body"]
-        body_closed = False
-        temporary: Path | None = None
         try:
             content_length = response.get("ContentLength")
+            parsed_length: int | None = None
             if content_length is not None:
                 try:
-                    content_length = int(content_length)
+                    parsed_length = int(content_length)
                 except (TypeError, ValueError) as exc:
                     raise ArtifactIntegrityError(
                         f"Stored object has invalid content length: {key}"
                     ) from exc
-                if content_length < 0:
-                    raise ArtifactIntegrityError(f"Stored object has invalid content length: {key}")
-                if max_bytes is not None and content_length > max_bytes:
-                    raise ArtifactIntegrityError(f"Object exceeds configured byte limit: {key}")
 
-            with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
-                temporary = Path(handle.name)
-            digest = hashlib.sha256()
-            total = 0
-            with temporary.open("wb") as target:
+            def _chunks() -> Iterator[bytes]:
                 while chunk := body.read(1024 * 1024):
-                    if max_bytes is not None and total + len(chunk) > max_bytes:
-                        raise ArtifactIntegrityError(f"Object exceeds configured byte limit: {key}")
-                    target.write(chunk)
-                    digest.update(chunk)
-                    total += len(chunk)
-            if content_length is not None and total != content_length:
-                raise ArtifactIntegrityError(f"Stored object size mismatch: {key}")
-            actual = digest.hexdigest()
+                    yield chunk
+
             expected = (response.get("Metadata") or {}).get("sha256")
-            if expected and expected != actual:
-                raise ArtifactIntegrityError(f"Stored object checksum mismatch: {key}")
-            body.close()
-            body_closed = True
-            temporary.replace(destination)
+            total, actual = _write_bounded_stream(
+                _chunks(),
+                destination,
+                key=key,
+                max_bytes=max_bytes,
+                expected_length=parsed_length,
+                expected_sha256=expected,
+            )
         finally:
-            if not body_closed:
-                body.close()
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+            body.close()
         return StoredObject(
             bucket=self.bucket,
             key=key,
@@ -297,36 +274,39 @@ class S3ObjectStore:
     ) -> StoredObject:
         self.ensure_bucket()
         sha256 = sha256_bytes(data)
-        if self.exists(key):
+        etag: str | None = None
+        size_bytes = len(data)
+        try:
+            response = self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=data,
+                Metadata={"sha256": sha256, **(metadata or {})},
+                IfNoneMatch="*",
+            )
+            if isinstance(response, dict) and response.get("ETag"):
+                etag = str(response["ETag"]).strip('"') or None
+            else:
+                head = self.client.head_object(Bucket=self.bucket, Key=key)
+                etag = str(head.get("ETag", "")).strip('"') or None
+                size_bytes = int(head["ContentLength"])
+        except ClientError as exc:
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status not in {409, 412}:
+                raise
             head = self.client.head_object(Bucket=self.bucket, Key=key)
-            existing_sha = head.get("Metadata", {}).get("sha256")
-            if existing_sha != sha256:
+            if head.get("Metadata", {}).get("sha256") != sha256:
                 raise ArtifactIntegrityError(
                     f"Immutable object key already contains different bytes: {key}"
-                )
-        else:
-            try:
-                self.client.put_object(
-                    Bucket=self.bucket,
-                    Key=key,
-                    Body=data,
-                    Metadata={"sha256": sha256, **(metadata or {})},
-                    IfNoneMatch="*",
-                )
-            except ClientError as exc:
-                status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-                if status not in {409, 412}:
-                    raise
-                head = self.client.head_object(Bucket=self.bucket, Key=key)
-                if head.get("Metadata", {}).get("sha256") != sha256:
-                    raise
-        head = self.client.head_object(Bucket=self.bucket, Key=key)
+                ) from exc
+            etag = str(head.get("ETag", "")).strip('"') or None
+            size_bytes = int(head["ContentLength"])
         return StoredObject(
             bucket=self.bucket,
             key=key,
-            size_bytes=int(head["ContentLength"]),
+            size_bytes=size_bytes,
             checksum_sha256=sha256,
-            etag=str(head.get("ETag", "")).strip('"') or None,
+            etag=etag,
         )
 
     def delete(self, key: str) -> None:
@@ -340,22 +320,30 @@ class S3ObjectStore:
                 yield str(item["Key"]), int(item["Size"])
 
     def _put_file_once(
-        self, source: Path, key: str, metadata: dict[str, str], checksum: str
-    ) -> None:
+        self,
+        source: Path,
+        key: str,
+        metadata: dict[str, str],
+        checksum: str,
+        size_bytes: int,
+    ) -> tuple[str | None, int]:
         """Atomically create an immutable key, including files over PutObject's limit."""
         upload_id: str | None = None
         try:
-            if source.stat().st_size <= 5 * 1024**3:
+            if size_bytes <= 5 * 1024**3:
                 with source.open("rb") as handle:
-                    self.client.put_object(
+                    response = self.client.put_object(
                         Bucket=self.bucket,
                         Key=key,
                         Body=handle,
-                        ContentLength=source.stat().st_size,
+                        ContentLength=size_bytes,
                         Metadata=metadata,
                         IfNoneMatch="*",
                     )
-                return
+                if isinstance(response, dict) and response.get("ETag"):
+                    return str(response["ETag"]).strip('"') or None, size_bytes
+                head = self.client.head_object(Bucket=self.bucket, Key=key)
+                return str(head.get("ETag", "")).strip('"') or None, int(head["ContentLength"])
             started = self.client.create_multipart_upload(
                 Bucket=self.bucket, Key=key, Metadata=metadata
             )
@@ -373,7 +361,7 @@ class S3ObjectStore:
                     )
                     parts.append({"PartNumber": part_number, "ETag": part["ETag"]})
                     part_number += 1
-            self.client.complete_multipart_upload(
+            completed = self.client.complete_multipart_upload(
                 Bucket=self.bucket,
                 Key=key,
                 UploadId=upload_id,
@@ -381,6 +369,10 @@ class S3ObjectStore:
                 IfNoneMatch="*",
             )
             upload_id = None
+            if isinstance(completed, dict) and completed.get("ETag"):
+                return str(completed["ETag"]).strip('"') or None, size_bytes
+            head = self.client.head_object(Bucket=self.bucket, Key=key)
+            return str(head.get("ETag", "")).strip('"') or None, int(head["ContentLength"])
         except ClientError as exc:
             status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
             if status not in {409, 412}:
@@ -390,12 +382,17 @@ class S3ObjectStore:
                 raise ArtifactIntegrityError(
                     f"Concurrent writer used immutable key with different bytes: {key}"
                 ) from exc
+            return str(head.get("ETag", "")).strip('"') or None, int(head["ContentLength"])
         finally:
             if upload_id:
                 self.client.abort_multipart_upload(Bucket=self.bucket, Key=key, UploadId=upload_id)
 
 
-def create_object_store(settings: Settings) -> LocalObjectStore | S3ObjectStore:
+def create_object_store(
+    settings: Settings,
+) -> LocalObjectStore | S3ObjectStore | GoogleDriveObjectStore:
     if settings.object_store_backend == "local":
         return LocalObjectStore(settings.data_dir / "objects", settings.object_store_bucket)
+    if settings.object_store_backend == "gdrive":
+        return GoogleDriveObjectStore(settings)
     return S3ObjectStore(settings)

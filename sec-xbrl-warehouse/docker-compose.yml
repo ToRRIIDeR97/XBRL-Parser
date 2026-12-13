@@ -120,6 +120,11 @@ services:
   api:
     profiles: ["application", "monitoring"]
     mem_limit: ${API_MEMORY_LIMIT:-2g}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/xbrl
+      - /app/data
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     build:
@@ -163,6 +168,10 @@ services:
   worker:
     profiles: ["application", "monitoring"]
     mem_limit: ${WORKER_MEMORY_LIMIT:-4g}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/xbrl
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     build:
@@ -212,6 +221,10 @@ services:
   worker-parse:
     profiles: ["parse"]
     mem_limit: ${WORKER_PARSE_MEMORY_LIMIT:-8g}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/xbrl
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     build:
@@ -250,6 +263,10 @@ services:
   admin:
     profiles: ["admin"]
     mem_limit: ${WORKER_MEMORY_LIMIT:-4g}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/xbrl
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     build:

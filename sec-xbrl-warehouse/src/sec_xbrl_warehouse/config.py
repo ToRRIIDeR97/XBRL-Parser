@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     clickhouse_password: SecretStr = SecretStr("xbrl_dev_password")
     clickhouse_secure: bool = False
 
-    object_store_backend: Literal["s3", "local"] = "s3"
+    object_store_backend: Literal["s3", "local", "gdrive"] = "s3"
     object_store_endpoint: str = "http://localhost:9002"
     object_store_access_key: str = "xbrl_minio"
     object_store_secret_key: SecretStr = SecretStr("xbrl_minio_dev_password")
@@ -104,10 +104,22 @@ class Settings(BaseSettings):
     object_store_region: str = "us-east-1"
     object_store_secure: bool = False
 
+    # Native Google Drive object-store backend (`XBRL_OBJECT_STORE_BACKEND=gdrive`).
+    # Stores objects flat inside `gdrive_root_folder_id` with Drive `drive.file` scope.
+    gdrive_root_folder_id: str | None = None
+    gdrive_client_id: str | None = None
+    gdrive_client_secret: SecretStr | None = None
+    gdrive_refresh_token: SecretStr | None = None
+    gdrive_service_account_file: Path | None = None
+    gdrive_max_writes_per_second: float = Field(default=2.5, gt=0, le=20)
+    gdrive_timeout_seconds: float = Field(default=60.0, gt=0)
+    gdrive_package_only_delete: bool = False
+
     arrow_batch_rows: int = Field(default=50_000, gt=0)
     arrow_batch_bytes: int = Field(default=32 * 1024**2, gt=0)
     parquet_compression: Literal["zstd", "snappy", "gzip", "none"] = "zstd"
     parquet_compression_level: int | None = Field(default=6, ge=1, le=22)
+    parquet_row_group_size: int | None = Field(default=None, gt=0)
 
     arelle_validate_xbrl: bool = True
     arelle_validate_efm: bool = False
@@ -203,9 +215,29 @@ class Settings(BaseSettings):
             raise ValueError(f"esef_countries must be two-letter country codes: {invalid}")
         return codes
 
-    @field_validator("edinet_api_key", "dart_api_key", mode="before")
+    @field_validator(
+        "edinet_api_key",
+        "dart_api_key",
+        "gdrive_client_secret",
+        "gdrive_refresh_token",
+        mode="before",
+    )
     @classmethod
     def empty_source_key(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("gdrive_root_folder_id", "gdrive_client_id", mode="before")
+    @classmethod
+    def empty_gdrive_str(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("gdrive_service_account_file", mode="before")
+    @classmethod
+    def empty_gdrive_path(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -264,13 +296,16 @@ class Settings(BaseSettings):
         secrets = {
             "XBRL_POSTGRES_DSN": self.postgres_dsn.get_secret_value(),
             "XBRL_CLICKHOUSE_PASSWORD": self.clickhouse_password.get_secret_value(),
-            "XBRL_OBJECT_STORE_SECRET_KEY": self.object_store_secret_key.get_secret_value(),
             "XBRL_API_CLICKHOUSE_PASSWORD": (
                 self.api_clickhouse_password.get_secret_value()
                 if self.api_clickhouse_password is not None
                 else ""
             ),
         }
+        if self.object_store_backend == "s3":
+            secrets["XBRL_OBJECT_STORE_SECRET_KEY"] = (
+                self.object_store_secret_key.get_secret_value()
+            )
         problems += [
             f"{name} uses a development credential"
             for name, value in secrets.items()
@@ -282,6 +317,15 @@ class Settings(BaseSettings):
             self.object_store_secure or self.object_store_endpoint.startswith("https://")
         ):
             problems.append("the object store endpoint must use TLS")
+        if self.object_store_backend == "gdrive":
+            if not self.gdrive_root_folder_id:
+                problems.append("XBRL_GDRIVE_ROOT_FOLDER_ID must be set for gdrive backend")
+            has_sa = self.gdrive_service_account_file is not None
+            has_oauth = bool(
+                self.gdrive_client_id and self.gdrive_client_secret and self.gdrive_refresh_token
+            )
+            if not (has_sa or has_oauth):
+                problems.append("Google Drive credentials must be configured for gdrive backend")
         if problems:
             raise ConfigurationError("Production settings rejected: " + "; ".join(problems))
 

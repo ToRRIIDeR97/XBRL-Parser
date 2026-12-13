@@ -68,7 +68,25 @@ ALTER SETTINGS PROFILE xbrl_api_profile SETTINGS
 CREATE USER IF NOT EXISTS xbrl_api IDENTIFIED WITH sha256_password BY $(quote "$XBRL_API_CLICKHOUSE_PASSWORD");
 ALTER USER xbrl_api IDENTIFIED WITH sha256_password BY $(quote "$XBRL_API_CLICKHOUSE_PASSWORD")
     SETTINGS PROFILE 'xbrl_api_profile';
-GRANT SELECT ON ${db}.* TO xbrl_api;
+REVOKE SELECT ON ${db}.* FROM xbrl_api;
+GRANT SELECT ON ${db}.v_xbrl_facts_latest TO xbrl_api;
+GRANT SELECT ON ${db}.v_canonical_facts_latest TO xbrl_api;
+GRANT SELECT ON ${db}.v_statement_lines_latest TO xbrl_api;
+GRANT SELECT ON ${db}.v_cover_pages_latest TO xbrl_api;
+GRANT SELECT ON ${db}.v_segment_facts_latest TO xbrl_api;
+GRANT SELECT ON ${db}.v_text_blocks_latest TO xbrl_api;
+GRANT SELECT ON ${db}.v_filing_concepts_latest TO xbrl_api;
+GRANT SELECT ON ${db}.metric_series TO xbrl_api;
+GRANT SELECT ON ${db}.companies TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_facts TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_extractions TO xbrl_api;
+GRANT SELECT ON ${db}.canonical_facts TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_statement_lines TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_cover_pages TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_segment_facts TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_concepts TO xbrl_api;
+GRANT SELECT ON ${db}.taxonomy_concepts TO xbrl_api;
+GRANT SELECT ON ${db}.xbrl_concept_labels TO xbrl_api;
 SQL
 echo "ClickHouse: xbrl_writer, xbrl_api (profile xbrl_api_profile)"
 echo "MinIO: run '${compose[*]} up minio-init' to create xbrl_worker"

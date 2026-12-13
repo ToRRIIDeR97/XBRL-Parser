@@ -1066,3 +1066,48 @@ def storage_recompress_extractions(
             await control.close()
 
     console.print_json(data=asyncio.run(run()))
+
+
+@storage_app.command("evict-company")
+def storage_evict_company(
+    cik: int = typer.Argument(..., min=1, help="Company CIK / entity key to evict locally."),
+    yes: bool = typer.Option(False, "--yes", help="Delete local ClickHouse rows; else dry run."),
+) -> None:
+    """Evict a company's ClickHouse rows when saved extractions remain in object storage."""
+    from sec_xbrl_warehouse.infrastructure.storage.maintenance import evict_company_from_clickhouse
+
+    settings = get_settings()
+    warehouse = ClickHouseWarehouse(settings)
+    try:
+        report = evict_company_from_clickhouse(
+            warehouse, create_object_store(settings), cik, apply=yes
+        )
+    finally:
+        warehouse.close()
+    console.print_json(data=report)
+
+
+@storage_app.command("rehydrate-company")
+def storage_rehydrate_company(
+    cik: int = typer.Argument(..., min=1, help="Company CIK / entity key to reload locally."),
+    yes: bool = typer.Option(False, "--yes", help="Reload into ClickHouse; else dry run."),
+) -> None:
+    """Reload a company's evicted filings into ClickHouse from object-store extractions."""
+    from sec_xbrl_warehouse.infrastructure.storage.maintenance import (
+        rehydrate_company_from_object_store,
+    )
+
+    settings = get_settings()
+
+    async def run() -> dict[str, object]:
+        control = PostgresControlRepository(settings)
+        warehouse = ClickHouseWarehouse(settings)
+        try:
+            return await rehydrate_company_from_object_store(
+                control, warehouse, create_object_store(settings), settings, cik, apply=yes
+            )
+        finally:
+            await control.close()
+            warehouse.close()
+
+    console.print_json(data=asyncio.run(run()))

@@ -261,3 +261,112 @@ async def test_source_cleanup_only_includes_completed_published_packages(tmp_pat
     done = await prune_filing_sources(control, Warehouse(), store, settings, apply=True)
     assert len(done["packages"]) == 1
     assert store.exists(items[1]["package"]["package_object_key"])
+
+
+async def test_evict_and_rehydrate_company_from_object_store(tmp_path: Path) -> None:
+    from sec_xbrl_warehouse.infrastructure.storage.maintenance import (
+        evict_company_from_clickhouse,
+        rehydrate_company_from_object_store,
+    )
+
+    settings = Settings(env="test", data_dir=tmp_path / "data", temp_dir=tmp_path / "tmp")
+    store = LocalObjectStore(tmp_path / "objects", "sec-xbrl")
+    bundle = XbrlExtractionBundle(
+        filing=FilingRef(
+            accession=A,
+            cik=320193,
+            company_name="Apple Inc.",
+            form="10-K",
+            filed_date=date(2026, 2, 15),
+            archive_directory_url="https://www.sec.gov/Archives/edgar/data/320193/1",
+        ),
+        metadata=XbrlDocumentMetadata(
+            entrypoint="aapl.htm",
+            document_type="inline_xbrl",
+            taxonomy_namespaces=(),
+            source_documents=("aapl.htm",),
+            software_name="Arelle",
+            software_version="test",
+        ),
+        contexts=(),
+        concepts=(),
+        facts=(),
+        relationships=(),
+        footnotes=(),
+        validation_issues=(),
+    )
+    packed = tmp_path / "extract.json.zst"
+    write_json(bundle, packed, 1_000_000)
+    sha = sha256_file(packed)
+    ext_key = f"silver/xbrl/extractions/accession={A}/revision=1/sha256={sha}.json.zst"
+    store.put_file(packed, ext_key, expected_sha256=sha)
+
+    class _EvictWarehouse:
+        def __init__(self) -> None:
+            self.commands: list[str] = []
+            self.published: list[tuple[str, int]] = [(A, 1), (B, 1)]
+            self.inserted: list[str] = []
+
+        def query(self, sql, parameters=None):
+            if "FROM xbrl_facts" in sql:
+                return [{"accession": a, "revision": r} for a, r in self.published]
+            if "FROM xbrl_extractions" in sql:
+                return [{"accession": a, "revision": r} for a, r in self.published]
+            return []
+
+        def command(self, sql, parameters=None):
+            self.commands.append(sql)
+
+        def insert_xbrl_bundle(self, b):
+            self.inserted.append(b.filing.accession)
+            return {"facts": 0}
+
+        def publish_xbrl_bundle(self, b, counts):
+            self.published.append((b.filing.accession, b.extraction_revision))
+
+    warehouse = _EvictWarehouse()
+    dry = evict_company_from_clickhouse(warehouse, store, 320193)
+    assert dry["dry_run"] and not warehouse.commands
+    assert dry["evicted_filings"] == [{"accession": A, "revision": 1}]
+    assert dry["kept_without_saved_extraction"] == [{"accession": B, "revision": 1}]
+
+    applied = evict_company_from_clickhouse(warehouse, store, 320193, apply=True)
+    assert not applied["dry_run"] and not applied["series_cleared"]
+    assert any(f"DELETE WHERE accession IN ('{A}')" in cmd for cmd in warehouse.commands)
+    assert not any(B in cmd for cmd in warehouse.commands)
+
+    # Simulate A evicted from ClickHouse, then rehydrate from object storage.
+    warehouse.published = []
+
+    class _Control:
+        def __init__(self) -> None:
+            self.series_rebuilds: list[int] = []
+
+        async def company_extraction_checkpoints(self, cik: int):
+            assert cik == 320193
+            return [
+                {
+                    "accession": A,
+                    "extraction_revision": 1,
+                    "object_key": ext_key,
+                    "sha256": sha,
+                }
+            ]
+
+        async def enqueue_series_rebuild(self, cik: int, delay_seconds: float):
+            self.series_rebuilds.append(cik)
+            return None
+
+    control = _Control()
+    dry_rehydrate = await rehydrate_company_from_object_store(
+        control, warehouse, store, settings, 320193
+    )
+    assert dry_rehydrate["dry_run"] and dry_rehydrate["candidates"] == 1
+    assert not warehouse.inserted
+
+    restored = await rehydrate_company_from_object_store(
+        control, warehouse, store, settings, 320193, apply=True
+    )
+    assert len(restored["rehydrated"]) == 1
+    assert warehouse.inserted == [A]
+    assert control.series_rebuilds == [320193]

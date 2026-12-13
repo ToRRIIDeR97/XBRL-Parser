@@ -60,6 +60,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     slots = asyncio.Semaphore(settings.api_max_concurrency)
     readiness_slots = asyncio.Semaphore(1)
 
+    _STRICT_CSP = (
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'self'"
+    )
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        path = request.scope["path"]
+        if not (path.startswith("/docs") or path.startswith("/redoc")):
+            response.headers.setdefault("Content-Security-Policy", _STRICT_CSP)
+        return response
+
     @app.middleware("http")
     async def protect_queries(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]

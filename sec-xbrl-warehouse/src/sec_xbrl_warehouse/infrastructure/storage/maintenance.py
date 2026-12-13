@@ -260,3 +260,122 @@ async def recompress_extraction_checkpoints(
                 await asyncio.to_thread(store.delete, old_key)
                 report["deleted"] += 1
     return report
+
+
+def evict_company_from_clickhouse(
+    warehouse: _Warehouse,
+    store: Any,
+    cik: int,
+    *,
+    apply: bool = False,
+) -> dict[str, Any]:
+    """Evict a company's local ClickHouse rows when saved extractions exist in object storage.
+
+    Designed for low-disk local setups (e.g. Google Drive Silver + lean local ClickHouse):
+    leaves PostgreSQL control state, `companies`, and durable object-store Bronze/Silver
+    intact so the company can be rehydrated on demand via `storage rehydrate-company`.
+    """
+    loaded = warehouse.query(
+        "SELECT accession, max(extraction_revision) AS revision "
+        "FROM xbrl_facts WHERE cik = %(cik)s GROUP BY accession",
+        {"cik": cik},
+    )
+    evict: list[tuple[str, int]] = []
+    kept: list[tuple[str, int]] = []
+    for row in sorted(loaded, key=lambda item: str(item["accession"])):
+        accession = str(row["accession"])
+        revision = int(row["revision"])
+        prefix = f"silver/xbrl/extractions/accession={accession}/revision={revision}/"
+        saved = is_filing_key(accession) and any(True for _ in store.list_objects(prefix))
+        (evict if saved else kept).append((accession, revision))
+
+    evicted_accessions = [accession for accession, _ in evict]
+    if apply and evicted_accessions:
+        for table in (*REVISIONED_TABLES, "xbrl_extractions"):
+            for start in range(0, len(evicted_accessions), _CHUNK):
+                values = ", ".join(
+                    f"'{accession}'" for accession in evicted_accessions[start : start + _CHUNK]
+                )
+                warehouse.command(
+                    f"ALTER TABLE {table} DELETE WHERE accession IN ({values}) "
+                    "SETTINGS mutations_sync = 1"
+                )
+        if not kept:
+            warehouse.command(
+                f"ALTER TABLE metric_series DELETE WHERE cik = {int(cik)} "
+                "SETTINGS mutations_sync = 1"
+            )
+    return {
+        "dry_run": not apply,
+        "cik": cik,
+        "evicted_filings": [{"accession": a, "revision": r} for a, r in evict],
+        "kept_without_saved_extraction": [{"accession": a, "revision": r} for a, r in kept],
+        "series_cleared": bool(apply and evicted_accessions and not kept),
+    }
+
+
+async def rehydrate_company_from_object_store(
+    control: Any,
+    warehouse: Any,
+    store: ObjectStore,
+    settings: Settings,
+    cik: int,
+    *,
+    apply: bool = False,
+) -> dict[str, Any]:
+    """Reload a company's evicted filings into local ClickHouse from saved extractions."""
+    import asyncio
+
+    checkpoints = await control.company_extraction_checkpoints(cik)
+    published = {
+        (str(row["accession"]), int(row["revision"]))
+        for row in warehouse.query(
+            "SELECT accession, extraction_revision AS revision FROM xbrl_extractions "
+            "GROUP BY accession, extraction_revision"
+        )
+    }
+    pending = [
+        item
+        for item in checkpoints
+        if (str(item["accession"]), int(item["extraction_revision"])) not in published
+    ]
+    report: dict[str, Any] = {
+        "dry_run": not apply,
+        "cik": cik,
+        "candidates": len(pending),
+        "already_loaded": len(checkpoints) - len(pending),
+        "rehydrated": [],
+        "skipped": [],
+    }
+    if not apply:
+        return report
+
+    settings.ensure_directories()
+    for item in pending:
+        accession = str(item["accession"])
+        revision = int(item["extraction_revision"])
+        key = str(item["object_key"])
+        expected_sha = str(item["sha256"])
+        if not key or re.fullmatch(r"[0-9a-f]{64}", expected_sha) is None:
+            report["skipped"].append({"accession": accession, "reason": "invalid checkpoint"})
+            continue
+        with tempfile.TemporaryDirectory(prefix="rehydrate-", dir=settings.temp_dir) as tmp:
+            target = Path(tmp) / "extraction.json.zst"
+            stored = await asyncio.to_thread(
+                store.get_file, key, target, max_bytes=settings.extraction_max_bytes
+            )
+            if stored.checksum_sha256 != expected_sha:
+                report["skipped"].append({"accession": accession, "reason": "checksum mismatch"})
+                continue
+            bundle = await asyncio.to_thread(read_bundle, target, settings.extraction_max_bytes)
+            if bundle.filing.accession != accession or bundle.extraction_revision != revision:
+                report["skipped"].append({"accession": accession, "reason": "content mismatch"})
+                continue
+            counts = await asyncio.to_thread(warehouse.insert_xbrl_bundle, bundle)
+            await asyncio.to_thread(warehouse.publish_xbrl_bundle, bundle, counts)
+            report["rehydrated"].append(
+                {"accession": accession, "revision": revision, "entity_counts": counts}
+            )
+    if report["rehydrated"] and hasattr(control, "enqueue_series_rebuild"):
+        await control.enqueue_series_rebuild(cik, 0.0)
+    return report

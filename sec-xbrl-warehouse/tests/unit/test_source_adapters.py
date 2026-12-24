@@ -157,7 +157,6 @@ class _Lock:
         self.released += 1
 
 
-
 def test_registry_rejects_duplicate_and_malformed_codes() -> None:
     with pytest.raises(ValueError, match="Duplicate"):
         SourceRegistry([_Adapter("demo"), _Adapter("demo")])
@@ -177,7 +176,6 @@ def test_registry_dispatches_fiscal_focus_and_needs_a_package_handler(tmp_path) 
         registry.materialize_package(manifest, tmp_path)
     with pytest.raises(UnsupportedSourceError):
         registry.fiscal_focus(_bundle(_filing("esef-NOT-ENABLED")))
-
 
 
 async def test_source_client_takes_its_lock_once_and_not_for_refused_urls() -> None:
@@ -247,7 +245,6 @@ def test_policy_and_settings_validate_source_codes(monkeypatch) -> None:
             _settings(enabled_sources=invalid)
 
 
-
 async def test_sec_adapter_maps_entity_to_cik_and_needs_its_collaborators() -> None:
     class _Submissions:
         async def discover_with_company(self, cik, *, forms, filed_from, filed_to):
@@ -281,7 +278,6 @@ def test_sec_adapter_fiscal_focus_matches_derive_fiscal_focus() -> None:
     assert focused.filing == expected_filing and focused.filing.fiscal_year == 2025
     assert tuple(issues) == tuple(expected_issues) and issues
     assert focused.facts == bundle.facts
-
 
 
 def test_discovery_defaults_to_sec_and_maps_legacy_cik_to_entity() -> None:
@@ -364,7 +360,6 @@ def test_requires_network_per_source() -> None:
     assert requires_network(None, "esef") is True
 
 
-
 def test_source_prefixes_strip_schemes_and_tolerate_missing_entries(tmp_path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import required_prefixes
 
@@ -390,7 +385,6 @@ def test_source_prefixes_strip_schemes_and_tolerate_missing_entries(tmp_path) ->
     registry.write_text("packages: []\nsource_required_prefixes:\n  sec: one\n", encoding="utf-8")
     with pytest.raises(ConfigurationError):
         required_prefixes(_settings(config_dir=config))
-
 
 
 def _sec_filing(cik: int) -> FilingRef:

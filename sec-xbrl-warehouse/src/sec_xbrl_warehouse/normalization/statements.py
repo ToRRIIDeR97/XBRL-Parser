@@ -231,7 +231,6 @@ def build_statement_lines(bundle: XbrlExtractionBundle) -> tuple[StatementLine, 
     return tuple(lines)
 
 
-
 _Arc = tuple[Decimal, str, str | None]
 
 

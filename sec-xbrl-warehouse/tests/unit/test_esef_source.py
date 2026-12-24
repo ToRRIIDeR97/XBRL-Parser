@@ -173,7 +173,6 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-
 def test_page_cap_stops_paging(tmp_path) -> None:
     page = _feed(
         _record("A-1", LEI_A, added="2024-04-10"),
@@ -292,7 +291,6 @@ def test_parse_only_adapter_has_no_network(tmp_path) -> None:
     adapter = EsefSourceAdapter(_settings(tmp_path), None, LocalObjectStore(tmp_path), _Keys())
     with pytest.raises(ConfigurationError):
         _run(adapter.discover(DiscoveryRequest()))
-
 
 
 def _filing(lei: str = LEI_A) -> FilingRef:
@@ -419,7 +417,6 @@ def test_stored_package_materializes_its_report_entrypoint(tmp_path) -> None:
     assert (entrypoint.parents[1] / "www.example.com" / "ext.xsd").is_file()
 
 
-
 def _fact(
     end: date, *, dimensional: bool = False, kind: PeriodKind = PeriodKind.DURATION
 ) -> XbrlFact:
@@ -487,7 +484,6 @@ def test_fiscal_year_from_latest_non_dimensional_duration_fact(tmp_path) -> None
     empty, issues = adapter.fiscal_focus(_bundle(None))
     assert (empty.filing.fiscal_year, empty.filing.fiscal_period) == (None, "FY")
     assert [issue.code for issue in issues] == ["warehouse:fiscalYearUnknown"]
-
 
 
 def test_policies_have_disjoint_hosts(tmp_path) -> None:

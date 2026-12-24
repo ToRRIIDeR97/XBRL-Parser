@@ -756,7 +756,6 @@ class ArelleExtractor:
         return self._extract_validation_issues(log_records, filing)
 
 
-
 class _ArelleChild:
     def __init__(self, process: Any, connection: Any) -> None:
         self.process = process

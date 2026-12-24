@@ -89,7 +89,6 @@ def _request(**values) -> DiscoveryRequest:
     return DiscoveryRequest(**values)
 
 
-
 def _doc(doc_id: str, **values) -> dict:
     record = {
         "seqNumber": 1,
@@ -169,7 +168,6 @@ def _edinet_filing(doc_id: str = "S100TR7I", form: str = "120") -> FilingRef:
         report_date=date(2024, 3, 31),
         archive_directory_url=f"https://api.edinet-fsa.go.jp/api/v2/documents/{doc_id}",
     )
-
 
 
 def test_edinet_missing_key_refuses_before_any_request(tmp_path) -> None:
@@ -286,7 +284,6 @@ def test_edinet_error_shapes(tmp_path) -> None:
         _run(adapter.discover(window))
 
 
-
 def test_edinet_json_body_is_an_access_error_and_stores_nothing(tmp_path) -> None:
     fake = _Edinet(
         S100TR7I=httpx.Response(200, json={"StatusCode": 401, "message": "Access denied"})
@@ -344,7 +341,6 @@ def test_edinet_refuses_other_sources(tmp_path) -> None:
     adapter, _ = _edinet(tmp_path, _Edinet())
     with pytest.raises(UnsupportedSourceError):
         _run(adapter.download_package(_dart_filing()))
-
 
 
 def _item(rcept_no: str, report: str, **values) -> dict:
@@ -421,7 +417,6 @@ def _dart_filing(rcept_no: str = "20240312000736", form: str = "11011") -> Filin
 
 
 WINDOW = {"filed_from": date(2024, 1, 1), "filed_to": date(2024, 3, 31)}
-
 
 
 def test_report_names_map_to_report_codes() -> None:
@@ -600,7 +595,6 @@ def test_dart_key_problems_are_access_errors_without_the_key(tmp_path) -> None:
         assert status in str(raised.value) and DART_KEY not in str(raised.value)
 
 
-
 def test_dart_download_errors(tmp_path) -> None:
     limit = httpx.Response(
         200, content=b"<result><status>020</status><message>limit</message></result>"
@@ -635,7 +629,6 @@ def test_dart_invalid_packages_are_quarantined(tmp_path, entries) -> None:
         _run(adapter.download_package(_dart_filing()))
     keys = [key for key, _ in store.list_objects("")]
     assert keys and all(key.startswith("quarantine/dart/") for key in keys)
-
 
 
 def _jpdei(name: str, value: str, *, dimensional: bool = False) -> XbrlFact:
@@ -729,7 +722,6 @@ def test_dart_fiscal_focus_by_report_code(tmp_path) -> None:
         filing = _dart_filing(form=form).model_copy(update={"report_date": report_date})
         enriched, _ = adapter.fiscal_focus(_bundle(filing))
         assert (enriched.filing.fiscal_year, enriched.filing.fiscal_period) == expected
-
 
 
 def test_redact_params_masks_every_spelling() -> None:
@@ -871,7 +863,6 @@ def test_settings_keep_keys_secret(tmp_path) -> None:
     assert parsed.edinet_doc_types == ("120", "130")
     with pytest.raises(ValueError):
         Settings(_env_file=None, env="test", edinet_doc_types="12A")
-
 
 
 def test_policies_are_disjoint_and_identify_the_operator(tmp_path) -> None:

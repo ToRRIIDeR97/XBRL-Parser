@@ -140,7 +140,6 @@ def _objects(store: LocalObjectStore, prefix: str = "") -> list[str]:
     return [key for key, _ in store.list_objects(prefix)]
 
 
-
 def test_missing_column_and_duplicates_are_refused(tmp_path) -> None:
     adapter, _ = _adapter(tmp_path)
     columns = tuple(column for column in COLUMNS if column != "period_end")
@@ -235,7 +234,6 @@ def test_mca_profile_uses_the_cin(tmp_path) -> None:
     )
     assert [f.accession for f in _discover(adapter)] == ["mca-AOC4-2024"]
     assert keys.calls == [("https://www.mca.gov.in/cin", CIN)]
-
 
 
 def test_changed_bytes_make_a_new_package_and_replay_is_idempotent(tmp_path) -> None:
@@ -415,7 +413,6 @@ def _bundle(filing: FilingRef) -> XbrlExtractionBundle:
     )
 
 
-
 def _check(monkeypatch, tmp_path, source: str = "nse"):
     import sec_xbrl_warehouse.cli as cli
     from sec_xbrl_warehouse.config import get_settings
@@ -471,7 +468,6 @@ def test_inbox_check_passes_and_reports_bad_headers(monkeypatch, tmp_path) -> No
     assert "0 valid, 1 problems" in result.output
 
     assert _check(monkeypatch, tmp_path, "sec").exit_code == 2
-
 
 
 def test_profiles_have_no_network_policy(tmp_path) -> None:
@@ -553,7 +549,6 @@ def test_runtime_services_build_inbox_adapters_without_clients(monkeypatch, tmp_
 
     assert _run(inbox_services()).codes == ("nse",)
     assert built == []
-
 
 
 def test_every_missing_column_is_named(monkeypatch, tmp_path) -> None:

@@ -190,7 +190,6 @@ def segment_rows(bundle: XbrlExtractionBundle) -> tuple[SegmentRow, ...]:
     return tuple(rows)
 
 
-
 def _breakdown_kind(dimension: DimensionMember) -> str | None:
     family = namespace_family(dimension.axis_namespace)
     return BREAKDOWN_AXES.get((family, dimension.axis_name)) if family else None

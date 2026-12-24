@@ -122,7 +122,6 @@ def build_series(
     )
 
 
-
 def _select(
     items: Sequence[MetricObservation], view: View
 ) -> dict[tuple[date | None, date], MetricObservation]:
@@ -159,7 +158,6 @@ def _period_key(item: MetricObservation) -> tuple[date | None, date] | None:
     if item.period_start is not None and item.period_end is not None:
         return (item.period_start, item.period_end)
     return None
-
 
 
 def _metric_points(

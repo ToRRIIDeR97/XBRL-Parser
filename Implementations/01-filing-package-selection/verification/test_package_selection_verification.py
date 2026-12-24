@@ -1,5 +1,3 @@
-"""Independent verification tests for 01-filing-package-selection."""
-
 from __future__ import annotations
 
 import io
@@ -66,7 +64,6 @@ def _settings(tmp_path: Path, **updates: object) -> Settings:
     )
 
 
-# AC-1 boundary cases: legacy XML renderings, case, primary names that look like renders.
 def test_ac1_legacy_renderings_case_and_primary_name_edges() -> None:
     payload = _index(
         "r10q.htm",
@@ -84,7 +81,6 @@ def test_ac1_legacy_renderings_case_and_primary_name_edges() -> None:
     assert selected == {"r10q.htm", "r10q.xml", "r10q.xsd", "filingsummary.xml"}
 
 
-# AC-2
 def test_ac2_filing_summary_input_files_keep_multi_document_inline_sets() -> None:
     payload = _index(
         "example-20251231.htm",
@@ -107,7 +103,6 @@ def test_ac2_filing_summary_input_files_keep_multi_document_inline_sets() -> Non
     assert "R2.htm" not in selected
 
 
-# AC-2 through the downloader: FilingSummary is fetched once and drives selection.
 async def test_ac2_downloader_uses_filing_summary(tmp_path: Path) -> None:
     files = {
         "example-20251231.htm": b"a",
@@ -129,7 +124,6 @@ async def test_ac2_downloader_uses_filing_summary(tmp_path: Path) -> None:
     assert http.requested.count("FilingSummary.xml") == 1
 
 
-# AC-3 boundary: a well-formed XHTML exhibit without the inline namespace.
 @pytest.mark.arelle
 def test_ac3_wellformed_non_inline_exhibit_is_not_in_document_set(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import ArelleExtractor
@@ -157,7 +151,6 @@ def test_ac3_wellformed_non_inline_exhibit_is_not_in_document_set(tmp_path: Path
     assert len(bundle.facts) == 2
 
 
-# AC-6: a manifest cached under the pre-change policy must not block re-ingestion.
 async def test_ac6_manifest_cached_by_previous_policy_does_not_block(tmp_path: Path) -> None:
     files = {"r10q.htm": b"inline", "r10q.xsd": b"schema", "R2.htm": b"render"}
     filing = _filing()
@@ -196,7 +189,6 @@ async def test_ac6_manifest_cached_by_previous_policy_does_not_block(tmp_path: P
     assert store.exists(old_key), "previous manifests are immutable and must be retained"
 
 
-# AC-7: archive fallback keeps the package safety limits.
 @pytest.mark.parametrize(
     ("entries", "settings_update"),
     [

@@ -89,7 +89,7 @@ def test_reject_fatal_issues_passes_when_only_warnings() -> None:
             message="warn",
         )
     ]
-    reject_fatal_issues(issues)  # must not raise
+    reject_fatal_issues(issues)
 
 
 def test_reject_configured_issues_filters_by_severity() -> None:

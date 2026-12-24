@@ -1,5 +1,3 @@
-"""Canned EDINET API v2 and OpenDART responses for the 20-edinet-dart-sources tests."""
-
 from __future__ import annotations
 
 import io

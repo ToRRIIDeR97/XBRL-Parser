@@ -1,5 +1,3 @@
-"""Upgrade and downgrade the control-plane migrations on a scratch database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -196,13 +194,12 @@ def test_filing_entity_key_migration_upgrade_and_downgrade() -> None:
         key = "esef-" + "x" * 123
         asyncio.run(_run(plain, insert, key, 10_000_000_000))
 
-        # Non-SEC keys block the downgrade: the columns would truncate them.
         with pytest.raises(subprocess.CalledProcessError) as refused:
             _alembic(dsn, "downgrade", "0007_drop_prefix_indexes")
         assert "Refusing to downgrade 0008" in refused.value.stderr
         asyncio.run(_run(plain, "DELETE FROM filings WHERE accession = $1", key))
         with pytest.raises(subprocess.CalledProcessError):
-            _alembic(dsn, "downgrade", "0007_drop_prefix_indexes")  # entity_keys row left
+            _alembic(dsn, "downgrade", "0007_drop_prefix_indexes")
         asyncio.run(_run(plain, "DELETE FROM entity_keys"))
 
         _alembic(dsn, "downgrade", "0007_drop_prefix_indexes")

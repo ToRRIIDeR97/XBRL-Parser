@@ -1,5 +1,3 @@
-"""Canned filings.xbrl.org responses for the 19-esef-source tests (no live calls)."""
-
 from __future__ import annotations
 
 import io
@@ -14,7 +12,6 @@ LEI_B = "5493001KJTIIGC8Y1R12"
 
 
 def report_package(lei: str = LEI_A, period: str = "2022-03-31") -> bytes:
-    """A minimal ESEF report package: top folder, META-INF, one inline XBRL report."""
     buffer = io.BytesIO()
     root = f"{lei}-{period}-ESEF-GB-0"
     entries = {
@@ -25,7 +22,6 @@ def report_package(lei: str = LEI_A, period: str = "2022-03-31") -> bytes:
     }
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, text in entries.items():
-            # Fixed timestamps: the same arguments must always give the same bytes.
             archive.writestr(zipfile.ZipInfo(name, date_time=(2024, 1, 1, 0, 0, 0)), text)
     return buffer.getvalue()
 
@@ -59,8 +55,6 @@ def entity_record(lei: str, name: str) -> dict:
 
 
 class FakeFxo:
-    """Routes /api/filings pages and package downloads; records every request."""
-
     def __init__(self, pages: list[dict], packages: dict[str, bytes]) -> None:
         self.pages = pages
         self.packages = packages
@@ -87,7 +81,6 @@ class FakeFxo:
 
 
 def two_page_feed() -> tuple[list[dict], dict[str, bytes]]:
-    """Newest first: page 1 has two 2024-04 filings, page 2 one 2024-03 and one 2024-01 filing."""
     package_a = report_package(LEI_A, "2023-12-31")
     package_b = report_package(LEI_B, "2023-12-31")
     fxo_a = f"{LEI_A}-2023-12-31-ESEF-GB-0"
@@ -116,8 +109,6 @@ def two_page_feed() -> tuple[list[dict], dict[str, bytes]]:
 
 
 class EntityKeys:
-    """Stands in for PostgresControlRepository.resolve_entity_key."""
-
     def __init__(self) -> None:
         self.keys: dict[tuple[str, str], int] = {}
 

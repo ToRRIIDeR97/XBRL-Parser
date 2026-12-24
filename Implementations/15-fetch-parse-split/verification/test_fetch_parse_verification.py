@@ -1,5 +1,3 @@
-"""Independent verification tests for 15-fetch-parse-split."""
-
 from __future__ import annotations
 
 import asyncio
@@ -13,7 +11,6 @@ from sec_xbrl_warehouse.ingestion.incremental import IncrementalFilingIngestor
 from sec_xbrl_warehouse.worker import build_handlers
 
 
-# AC-4: which job types need SEC network access (and therefore an SEC client / egress lock).
 @pytest.mark.parametrize(
     ("job_types", "expected"),
     [
@@ -33,7 +30,6 @@ def test_ac4_requires_sec_matches_job_types(job_types, expected) -> None:
     assert requires_sec(types) is expected
 
 
-# AC-5: discovery fans out fetch jobs (not monolithic ingest jobs).
 def test_ac5_discovery_enqueues_fetch_jobs() -> None:
     class _Discovery:
         async def discover_range(self, filed_from, filed_to, forms):
@@ -45,7 +41,6 @@ def test_ac5_discovery_enqueues_fetch_jobs() -> None:
         job(JobType.DISCOVER_FILINGS, {"filed_from": "2026-01-01", "filed_to": "2026-01-02"})
     ))
     assert [item["job_type"] for item in control.jobs] == [JobType.FETCH_FILING.value]
-    # Discovery enqueues at the project's current extraction revision (plan 01 set it to 3).
     from sec_xbrl_warehouse.domain.xbrl import CURRENT_EXTRACTION_REVISION
 
     assert control.jobs[0]["idempotency_key"] == (
@@ -53,7 +48,6 @@ def test_ac5_discovery_enqueues_fetch_jobs() -> None:
     )
 
 
-# AC-2: parsing without a stored package fails clearly (not by reaching for the network).
 def test_ac2_parse_without_package_is_a_clear_permanent_error() -> None:
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
     from sec_xbrl_warehouse.worker import is_retryable_exception
@@ -66,7 +60,6 @@ def test_ac2_parse_without_package_is_a_clear_permanent_error() -> None:
     assert not is_retryable_exception(caught.value)
 
 
-# AC-6: queued legacy ingest_filing jobs still work end to end (fetch then parse in one job).
 def test_ac6_legacy_ingest_job_still_completes(tmp_path) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.object_store import LocalObjectStore
 
@@ -86,6 +79,5 @@ def test_ac6_legacy_ingest_job_still_completes(tmp_path) -> None:
     assert result["status"] == "complete"
 
 
-# AC-3: the default concurrency is one job at a time.
 def test_ac3_default_concurrency_is_one() -> None:
     assert Settings(env="test").worker_concurrency == 1

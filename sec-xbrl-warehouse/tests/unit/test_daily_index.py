@@ -30,7 +30,7 @@ def test_parse_master_index_records() -> None:
         MASTER_SAMPLE, filed_date=date(2024, 12, 16), forms={"10-K", "10-K/A", "10-Q"}
     )
     accessions = {item.accession for item in filings}
-    assert "0001000275-24-000001" not in accessions  # padding is applied by EDGAR path only
+    assert "0001000275-24-000001" not in accessions
     assert "0000000001-24-000001" in accessions
     assert "0000000001-24-000002" in accessions
     assert "0000000002-24-000003" in accessions
@@ -53,7 +53,6 @@ def test_parse_master_handles_pipes_in_company_name() -> None:
         "1|Example Corp|10-K|20241216",
         "1|Example Corp | Public|10-K|20241216",
     )
-    # The company with a pipe: CIK=1, name contains a pipe. Verify we don't crash.
     filings = SecDailyIndexDiscovery._parse_master(
         sample, filed_date=date(2024, 12, 16), forms={"10-K"}
     )

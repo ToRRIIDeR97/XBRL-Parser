@@ -36,7 +36,6 @@ pytestmark = [
 
 @pytest.fixture(autouse=True)
 async def _clean_isolated_database(postgres_settings: Settings) -> None:
-    """Keep tests independent inside the session-scoped disposable database."""
     repo = PostgresControlRepository(postgres_settings)
     try:
         async with repo.sessions.begin() as session:
@@ -82,7 +81,6 @@ async def test_upsert_source_artifact_is_idempotent_on_url_and_checksum(
         second = await repo.upsert_source_artifact(artifact, checksum_sha256="a" * 64)
         assert first == second
 
-        # Republished bytes become a new revision, never an overwrite.
         revision_two = await repo.upsert_source_artifact(artifact, checksum_sha256="b" * 64)
         assert revision_two != first
     finally:
@@ -103,7 +101,6 @@ async def test_artifact_state_transitions_reject_impossible_regressions(
         await repo.mark_artifact_state(artifact_id, ArtifactState.LOADING)
         await repo.mark_artifact_state(artifact_id, ArtifactState.RECONCILING)
         await repo.mark_artifact_state(artifact_id, ArtifactState.COMPLETE)
-        # COMPLETE is terminal.
         with pytest.raises(StateTransitionError):
             await repo.mark_artifact_state(artifact_id, ArtifactState.FAILED)
     finally:
@@ -123,7 +120,6 @@ async def test_enqueue_job_same_idempotency_key_returns_same_job(
             job_type="download_bulk", idempotency_key=f"k2-{uuid4()}", payload={"x": 1}
         )
         assert first != second
-        # Same key returns same job id.
         first_again = await repo.enqueue_job(
             job_type="download_bulk", idempotency_key=key, payload={"x": 1}
         )
@@ -167,11 +163,9 @@ async def test_stale_lock_is_reclaimable(postgres_settings: Settings) -> None:
         with checkpoint_lease(first):
             await repo.save_checkpoint(first.id, "load", {"rows": 5})
 
-        # A second worker cannot grab it while fresh...
         gone = await repo.claim_job("live-worker", lock_timeout_seconds=900)
         assert gone is None
 
-        # ...but after the lock timeout, the same job is reclaimable.
         async with repo.sessions.begin() as session:
             await session.execute(
                 text("UPDATE ingestion_jobs SET locked_at = :stale WHERE id = :job_id"),
@@ -230,7 +224,6 @@ async def test_fail_job_retry_then_dead_letter(postgres_settings: Settings) -> N
             worker_id="w1",
             attempt=record.attempts,
         )
-        # Backoff puts available_at in the future; reset it to reclaim immediately.
         async with repo.sessions.begin() as session:
             await session.execute(
                 text("UPDATE ingestion_jobs SET available_at = now() WHERE id = :job_id"),
@@ -245,7 +238,6 @@ async def test_fail_job_retry_then_dead_letter(postgres_settings: Settings) -> N
             worker_id="w2",
             attempt=retry.attempts,
         )
-        # Exhausted attempts -> dead, not claimable.
         dead = await repo.claim_job("w3", lock_timeout_seconds=900)
         assert dead is None
     finally:
@@ -284,7 +276,7 @@ async def test_upsert_filing_and_validation_issues(postgres_settings: Settings) 
     try:
         accession = "0000000001-26-000001"
         await repo.upsert_filing(_filing(accession))
-        await repo.upsert_filing(_filing(accession))  # idempotent
+        await repo.upsert_filing(_filing(accession))
         issue = ValidationIssue(
             source="arelle",
             code="ARELLE_TEST",
@@ -349,7 +341,6 @@ async def test_discovery_upsert_keeps_stored_fiscal_fields_over_nulls(
                 await session.execute(select(FilingRow).where(FilingRow.accession == accession))
             ).scalar_one()
         assert row.fiscal_period == "Q4"
-        # A later extraction that derives NULL (conflicting dei values) clears it.
         await repo.upsert_filing(enriched.model_copy(update={"fiscal_year": None}))
         async with repo.sessions() as session:
             row = (
@@ -402,7 +393,7 @@ async def test_extraction_checkpoint_finds_completed_ingest(postgres_settings: S
         pointer = {"object_key": "silver/x.json", "sha256": "a" * 64}
         with checkpoint_lease(job):
             await repo.save_checkpoint(job.id, "extract", pointer)
-        assert await repo.extraction_checkpoint(accession, 3) is None  # not complete yet
+        assert await repo.extraction_checkpoint(accession, 3) is None
         await repo.complete_job(
             job.id, {"status": "complete"}, worker_id="remap-worker", attempt=job.attempts
         )
@@ -474,7 +465,6 @@ async def test_scoped_claim_never_dead_letters_other_types(postgres_settings: Se
         assert scoped is None
         (row,) = [job for job in await repo.list_jobs(job_type="load_bulk") if job.id == held]
         assert row.state is JobState.RUNNING
-        # An unscoped claim dead-letters it with a reason (and keeps looking).
         await repo.claim_job("any", 900, [JobType.LOAD_BULK])
         (row,) = [job for job in await repo.list_jobs(job_type="load_bulk") if job.id == held]
         assert row.state is JobState.DEAD and "attempts used" in (row.last_error or "")
@@ -664,14 +654,14 @@ async def test_egress_lock_verify_reacquires_after_dropped_connection(
     )
     try:
         await holder.acquire()
-        await holder.verify()  # healthy: no change
+        await holder.verify()
         pid = holder._connection.get_server_pid()
         await admin.execute("SELECT pg_terminate_backend($1)", pid)
-        await other.acquire()  # the dropped session freed the lock
+        await other.acquire()
         with pytest.raises(SecEgressBusyError):
             await holder.verify()
         await other.release()
-        await holder.verify()  # nothing held after the failed re-acquire
+        await holder.verify()
         await holder.acquire()
         await holder.release()
     finally:
@@ -683,7 +673,6 @@ async def test_egress_lock_verify_reacquires_after_dropped_connection(
 async def test_concurrent_workers_run_each_parse_job_exactly_once(
     postgres_settings: Settings,
 ) -> None:
-    """Two workers at concurrency 3 share one queue: no job runs twice, all complete."""
     from sec_xbrl_warehouse.worker import Worker
 
     prefix = f"parse-{uuid4()}"
@@ -732,7 +721,7 @@ async def test_concurrent_workers_run_each_parse_job_exactly_once(
                 )
             return pending == 0
 
-        for _ in range(400):  # poll the queue for up to 20 s
+        for _ in range(400):
             if await all_complete():
                 break
             await asyncio.sleep(0.05)
@@ -767,7 +756,7 @@ async def test_manifest_pointer_and_parse_job_extraction_checkpoint(
     )
     try:
         await repo.upsert_filing(filing)
-        assert await repo.get_filing_manifest(filing.accession) is None  # never fetched
+        assert await repo.get_filing_manifest(filing.accession) is None
         manifest = FilingPackageManifest(
             filing=filing,
             members=(),
@@ -810,24 +799,21 @@ async def test_series_rebuild_requests_coalesce_per_company(postgres_settings: S
     repo = PostgresControlRepository(postgres_settings)
     try:
         first = await repo.enqueue_series_rebuild(7, 0)
-        assert await repo.enqueue_series_rebuild(7, 0) == first  # pending absorbs it
-        assert await repo.enqueue_series_rebuild(8, 0) != first  # per company
+        assert await repo.enqueue_series_rebuild(7, 0) == first
+        assert await repo.enqueue_series_rebuild(8, 0) != first
         later = await repo.enqueue_series_rebuild(9, 3600)
-        assert await repo.claim_job("w0", 900, [JobType.REBUILD_SERIES]) is not None  # cik 7 or 8
+        assert await repo.claim_job("w0", 900, [JobType.REBUILD_SERIES]) is not None
         running = await repo.claim_job("w1", 900, [JobType.REBUILD_SERIES])
-        assert running is not None and running.id != later  # delayed job isn't claimable yet
+        assert running is not None and running.id != later
         cik = running.payload["cik"]
-        # A request while the rebuild runs gets one follow-up job.
         follow_up = await repo.enqueue_series_rebuild(cik, 0)
         assert follow_up not in {None, running.id}
         assert await repo.enqueue_series_rebuild(cik, 0) == follow_up
-        # A follow-up that finished while the rebuild still runs is queued again.
         follow = await repo.claim_job("wf", 900, [JobType.REBUILD_SERIES])
         assert follow is not None and follow.id == follow_up
         await repo.complete_job(follow.id, {}, worker_id="wf", attempt=follow.attempts)
         assert await repo.enqueue_series_rebuild(cik, 0) == follow_up
         await repo.complete_job(running.id, {}, worker_id="w1", attempt=running.attempts)
-        # A completed job is reset to pending by the next request.
         assert await repo.enqueue_series_rebuild(cik, 0) == running.id
         claimed = {
             job.id
@@ -875,7 +861,6 @@ async def test_resolve_entity_key_is_stable_under_concurrent_first_use(
             *(repo.resolve_entity_key(scheme, lei) for repo in repos for _ in range(5))
         )
         assert len(set(keys)) == 1 and keys[0] >= 10_000_000_000
-        # Same identifier under another scheme is another entity.
         other = await repos[0].resolve_entity_key("urn:example", lei)
         assert other != keys[0]
         async with repos[0].engine.connect() as connection:
@@ -935,17 +920,15 @@ async def test_source_egress_locks_are_per_source_and_retakable(
     try:
         await sec_holder.acquire()
         await demo_holder.acquire()
-        # `SourceEgressLock(source="sec")` and `SecEgressLock` share xbrl:sec-egress.
         with pytest.raises(SecEgressBusyError):
             await sec_second.acquire()
         with pytest.raises(EgressBusyError) as busy:
             await demo_second.acquire()
         assert not isinstance(busy.value, SecEgressBusyError)
         await demo_holder.release()
-        await demo_second.acquire()  # a released lock can be retaken
+        await demo_second.acquire()
         await sec_holder.release()
         await sec_second.acquire()
-        # Any lock on the sec source raises the SEC error, whichever class built it.
         with pytest.raises(SecEgressBusyError):
             await sec_holder.acquire()
     finally:
@@ -981,7 +964,6 @@ async def test_esef_discovery_gives_one_entity_key_per_lei(
             "relationships": {"entity": {"data": {"type": "entity", "id": entity_id}}},
         }
 
-    # The same issuer twice, once with its LEI lower-cased and padded.
     page = {
         "data": [
             record(f"{lei}-2023-12-31-ESEF-GB-0", "a"),

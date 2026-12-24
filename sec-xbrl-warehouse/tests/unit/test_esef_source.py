@@ -1,5 +1,3 @@
-"""ESEF (filings.xbrl.org) adapter: discovery, packages, fiscal focus, policy, wiring, parse path."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,7 +45,6 @@ _ZIP_TIME = (2024, 1, 1, 0, 0, 0)
 
 
 def _zip(entries: dict[str, str | bytes]) -> bytes:
-    """A zip with fixed entry timestamps, so equal entries give equal bytes."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in entries.items():
@@ -159,7 +156,6 @@ def _adapter(tmp_path: Path, fxo: _Fxo, keys: _Keys | None = None, **settings):
 
 
 def replace_rate(policy: SourcePolicy) -> SourcePolicy:
-    """The ESEF policy without its delay between canned responses (tests only)."""
     from dataclasses import replace
 
     return replace(policy, max_requests_per_second=1000.0)
@@ -177,9 +173,6 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-# Discovery ----------------------------------------------------------------------
-
-
 def test_page_cap_stops_paging(tmp_path) -> None:
     page = _feed(
         _record("A-1", LEI_A, added="2024-04-10"),
@@ -190,7 +183,7 @@ def test_page_cap_stops_paging(tmp_path) -> None:
     adapter, _ = _adapter(tmp_path, fxo, esef_max_pages=2, esef_page_size=7)
     result = _run(adapter.discover(DiscoveryRequest()))
     assert len(fxo.requests) == 2
-    assert [filing.accession for filing in result.filings] == ["esef-A-1"]  # deduplicated
+    assert [filing.accession for filing in result.filings] == ["esef-A-1"]
     assert fxo.requests[0].url.params["page[size]"] == "7"
 
 
@@ -264,7 +257,6 @@ def test_one_entity_key_per_normalized_lei(tmp_path) -> None:
     assert len(result.companies) == 2
     assert {company.cik for company in result.companies} == set(ciks)
 
-    # The request's LEI is normalized the same way.
     adapter, _ = _adapter(tmp_path, _Fxo(fxo.pages), keys)
     only_a = _run(adapter.discover(DiscoveryRequest(entity=f"  {LEI_A.lower()}\n")))
     assert [filing.accession for filing in only_a.filings] == ["esef-A-2", "esef-A-1"]
@@ -299,9 +291,6 @@ def test_parse_only_adapter_has_no_network(tmp_path) -> None:
     adapter = EsefSourceAdapter(_settings(tmp_path), None, LocalObjectStore(tmp_path), _Keys())
     with pytest.raises(ConfigurationError):
         _run(adapter.discover(DiscoveryRequest()))
-
-
-# Packages -----------------------------------------------------------------------
 
 
 def _filing(lei: str = LEI_A) -> FilingRef:
@@ -379,12 +368,11 @@ def test_download_is_idempotent(tmp_path) -> None:
     assert first.package_object_key == filing_package_key(filing, digest)
     assert [key for key, _ in store.list_objects("bronze/")] == [first.package_object_key]
     assert len(list(store.list_objects("manifests/"))) == 1
-    # The second call re-reads the record but finds the stored package and manifest.
     assert [request.url.path for request in fxo.requests].count("/api/filings") == 2
     assert len(fxo.requests) == 3
     stored = tmp_path / "copy.zip"
     store.get_file(first.package_object_key, stored)
-    assert stored.read_bytes() == package  # byte-identical
+    assert stored.read_bytes() == package
     assert first.manifest_object_key and first.manifest_object_key.startswith(
         f"manifests/esef/filings/{filing.accession}/"
     )
@@ -427,9 +415,6 @@ def test_stored_package_materializes_its_report_entrypoint(tmp_path) -> None:
         ).resolve()
     )
     assert (entrypoint.parents[1] / "www.example.com" / "ext.xsd").is_file()
-
-
-# Fiscal focus -------------------------------------------------------------------
 
 
 def _fact(
@@ -499,9 +484,6 @@ def test_fiscal_year_from_latest_non_dimensional_duration_fact(tmp_path) -> None
     empty, issues = adapter.fiscal_focus(_bundle(None))
     assert (empty.filing.fiscal_year, empty.filing.fiscal_period) == (None, "FY")
     assert [issue.code for issue in issues] == ["warehouse:fiscalYearUnknown"]
-
-
-# Policy, taxonomy prefixes, wiring ----------------------------------------------
 
 
 def test_policies_have_disjoint_hosts(tmp_path) -> None:
@@ -662,8 +644,6 @@ def test_runtime_services_build_the_esef_adapter(monkeypatch, tmp_path) -> None:
     assert parse_only.adapter("esef").http is None
 
 
-# Parse path (Arelle, offline) ---------------------------------------------------
-
 _EXT_XSD = """<?xml version="1.0" encoding="UTF-8"?>
 <schema xmlns="http://www.w3.org/2001/XMLSchema" xmlns:xbrli="http://www.xbrl.org/2003/instance"
         targetNamespace="http://www.example.com/2023/ext" elementFormDefault="qualified">
@@ -737,8 +717,6 @@ def test_parse_extracts_a_stored_report_package_offline(tmp_path, schema) -> Non
 
     adapter, store, _, filing = _download(tmp_path, _report_package(schema))
     manifest = _run(adapter.download_package(filing))
-    # No registry file: no required prefixes, so offline Arelle starts without pins
-    # and can't reach any network host.
     settings = _settings(
         tmp_path,
         config_dir=tmp_path / "no-config",

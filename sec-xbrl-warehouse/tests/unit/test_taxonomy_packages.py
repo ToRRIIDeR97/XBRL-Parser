@@ -139,8 +139,6 @@ def test_missing_package_is_a_warning_online_and_fatal_offline(tmp_path: Path) -
         ArelleExtractor(offline)._create_controller()
 
 
-# --- archive/file entries mapped by URI prefix ---------------------------------
-
 FIXTURE_SCHEMA = """<?xml version="1.0" encoding="UTF-8"?>
 <schema xmlns="http://www.w3.org/2001/XMLSchema"
         xmlns:xbrli="http://www.xbrl.org/2003/instance"
@@ -235,7 +233,7 @@ def test_required_prefix_without_enabled_source_is_uncovered(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     "mapping",
     [
-        '      https://xbrl.sec.gov/fx/2025: ""\n',  # archive prefixes end with /
+        '      https://xbrl.sec.gov/fx/2025: ""\n',
         '      https://xbrl.sec.gov/fx/2025/: "../escape/"\n',
         '      xbrl.sec.gov/fx/2025/: ""\n',
     ],
@@ -265,7 +263,6 @@ def test_offline_extraction_resolves_through_archive_prefix_mapping(tmp_path: Pa
         '      https://xbrl.sec.gov/fx/2025/: "published/xbrl.sec.gov/fx/2025/"\n',
         required="xbrl.sec.gov/fx/2025/",
     )
-    # The filing uses the http form; the registry declares https.
     instance = _fixture_filing(tmp_path / "filing", "http://xbrl.sec.gov/fx/2025/fx-2025.xsd")
     filing = FilingRef(
         accession="0000000001-26-000001",
@@ -278,7 +275,6 @@ def test_offline_extraction_resolves_through_archive_prefix_mapping(tmp_path: Pa
     bundle = ArelleExtractor(settings).extract(instance, filing)
     assert [(fact.concept_name, fact.value_text) for fact in bundle.facts] == [("Label", "pinned")]
 
-    # Offline extraction refuses to start when a required prefix has no source.
     from sec_xbrl_warehouse.exceptions import XbrlExtractionError
 
     uncovered = _archive_settings(
@@ -294,11 +290,6 @@ def test_offline_extraction_resolves_through_archive_prefix_mapping(tmp_path: Pa
 
 @pytest.mark.arelle
 def test_offline_dei_schema_resolves_through_pinned_sec_zip(tmp_path: Path) -> None:
-    """Real dei 2024 schema, offline, from the pinned SEC 2024 zip.
-
-    Needs the zip on disk: run `xbrl-warehouse taxonomy sync` first, or point
-    XBRL_TEST_TAXONOMY_PACKAGES_DIR at a directory holding `sec-2024.zip`.
-    """
     import os
     import shutil
     from datetime import date

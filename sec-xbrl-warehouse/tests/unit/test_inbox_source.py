@@ -1,5 +1,3 @@
-"""Operator file inbox (NSE, MCA): index, packages, containment, CLI, wiring."""
-
 from __future__ import annotations
 
 import asyncio
@@ -142,9 +140,6 @@ def _objects(store: LocalObjectStore, prefix: str = "") -> list[str]:
     return [key for key, _ in store.list_objects(prefix)]
 
 
-# Index ---------------------------------------------------------------------------
-
-
 def test_missing_column_and_duplicates_are_refused(tmp_path) -> None:
     adapter, _ = _adapter(tmp_path)
     columns = tuple(column for column in COLUMNS if column != "period_end")
@@ -198,8 +193,7 @@ def test_filters_defaults_and_bad_rows(tmp_path) -> None:
     assert first.archive_directory_url == "inbox://nse/REL-Q4"
     assert first.primary_document_url == "https://example.org/r"
     assert filings[1].fiscal_year == 2023 and filings[1].fiscal_period == "Q3"
-    assert filings[2].company_name == TCS  # empty name falls back to the identifier
-    # One key per entity, resolved once per run.
+    assert filings[2].company_name == TCS
     assert keys.calls == [("urn:isin", RELIANCE), ("urn:isin", TCS)]
     assert filings[0].cik == filings[1].cik != filings[2].cik
 
@@ -240,9 +234,6 @@ def test_mca_profile_uses_the_cin(tmp_path) -> None:
     )
     assert [f.accession for f in _discover(adapter)] == ["mca-AOC4-2024"]
     assert keys.calls == [("https://www.mca.gov.in/cin", CIN)]
-
-
-# Packages ------------------------------------------------------------------------
 
 
 def test_changed_bytes_make_a_new_package_and_replay_is_idempotent(tmp_path) -> None:
@@ -356,7 +347,6 @@ def test_containment_size_and_missing_files(tmp_path) -> None:
         with pytest.raises(ArtifactIntegrityError):
             _run(adapter.download_package(filings[f"nse-{key}"]))
     assert _objects(store) == []
-    # A symlink that stays inside the inbox is followed.
     manifest = _run(adapter.download_package(filings["nse-INSIDE-LINK"]))
     assert [m.name for m in manifest.members] == ["alias.xml"]
 
@@ -423,9 +413,6 @@ def _bundle(filing: FilingRef) -> XbrlExtractionBundle:
     )
 
 
-# CLI -----------------------------------------------------------------------------
-
-
 def _check(monkeypatch, tmp_path, source: str = "nse"):
     import sec_xbrl_warehouse.cli as cli
     from sec_xbrl_warehouse.config import get_settings
@@ -481,9 +468,6 @@ def test_inbox_check_passes_and_reports_bad_headers(monkeypatch, tmp_path) -> No
     assert "0 valid, 1 problems" in result.output
 
     assert _check(monkeypatch, tmp_path, "sec").exit_code == 2
-
-
-# Wiring and taxonomies -----------------------------------------------------------
 
 
 def test_profiles_have_no_network_policy(tmp_path) -> None:
@@ -554,7 +538,7 @@ def test_runtime_services_build_inbox_adapters_without_clients(monkeypatch, tmp_
         adapter = registry.adapter(code)
         assert isinstance(adapter, InboxSourceAdapter)
         assert adapter.entity_keys is control and adapter.profile is INBOX_PROFILES[code]
-    assert built == ["lock:sec", "sec-client"]  # no client or lock for inbox sources
+    assert built == ["lock:sec", "sec-client"]
 
     built.clear()
     inbox_only = settings.model_copy(update={"enabled_sources": ("nse",)})
@@ -565,9 +549,6 @@ def test_runtime_services_build_inbox_adapters_without_clients(monkeypatch, tmp_
 
     assert _run(inbox_services()).codes == ("nse",)
     assert built == []
-
-
-# Round 2: every missing column, special files, long names, races, terminal safety ----
 
 
 def test_every_missing_column_is_named(monkeypatch, tmp_path) -> None:
@@ -636,7 +617,6 @@ def test_component_swapped_for_a_symlink_is_refused(monkeypatch, tmp_path) -> No
     root.mkdir(parents=True)
     (root / "sub").symlink_to(outside, target_is_directory=True)
     (root / "last.xml").symlink_to(outside / "o.xml")
-    # As if each path was checked before the folder or file became a link.
     monkeypatch.setattr(inbox_module, "contained_path", lambda base, file: base.resolve() / file)
     for file in ("sub/o.xml", "last.xml"):
         with pytest.raises(ArtifactIntegrityError, match="can't be opened safely"):

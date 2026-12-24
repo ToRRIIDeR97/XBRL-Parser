@@ -10,11 +10,6 @@ from sec_xbrl_warehouse.domain.xbrl import DimensionMember
 def canonicalize_dimensions(
     dimensions: Iterable[DimensionMember],
 ) -> tuple[DimensionMember, ...]:
-    """Sort dimensions deterministically and reject duplicate axes.
-
-    Both explicit and typed dimensions are retained. Namespace URIs, not display
-    prefixes, define identity.
-    """
     ordered = tuple(
         sorted(
             dimensions,
@@ -44,11 +39,4 @@ def dimensions_hash(dimensions: Iterable[DimensionMember]) -> str:
 
 
 def is_consolidated_context(dimensions: Iterable[DimensionMember]) -> bool:
-    """A dimensionless context is a candidate for a consolidated fact.
-
-    This is deliberately not treated as universally authoritative: some filings
-    use dimensions even for the consolidated total, and some dimensions describe
-    legal/entity presentation rather than a segment. Mapping/query layers must
-    inspect the filing's presentation and calculation context.
-    """
     return not tuple(dimensions)

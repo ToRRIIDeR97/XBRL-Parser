@@ -143,7 +143,7 @@ def test_lines_use_preferred_labels_and_survive_cycles() -> None:
         _arc(role.role_uri, "Root", "Revenues", 1),
         _arc(role.role_uri, "Root", "Costs", 2, preferred=TOTAL_LABEL_ROLE),
         _arc(role.role_uri, "Costs", "Freight", 1),
-        _arc(role.role_uri, "Freight", "Costs", 1),  # cycle below the root
+        _arc(role.role_uri, "Freight", "Costs", 1),
     ]
     lines = build_statement_lines(_bundle((role,), relationships, concepts=concepts))
     assert [(line.line_number, line.depth, line.concept_qname) for line in lines] == [

@@ -1,5 +1,3 @@
-"""Independent verification tests for 20-edinet-dart-sources."""
-
 from __future__ import annotations
 
 import sys
@@ -48,7 +46,6 @@ def build(kind, tmp_path, fake, **values):
     return adapter_class(config, http, LocalObjectStore(tmp_path / "o", bucket="t"), EntityKeys())
 
 
-# AC-1: no key means no request; the window must be bounded and short.
 async def test_ac1_edinet_requires_key_and_bounded_window(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import ConfigurationError
 
@@ -65,7 +62,6 @@ async def test_ac1_edinet_requires_key_and_bounded_window(tmp_path) -> None:
     assert fake.requests == []
 
 
-# AC-1: withdrawn documents are skipped; amended reports are flagged; forms and entity filter.
 async def test_ac1_edinet_withdrawn_amended_and_filters(tmp_path) -> None:
     fake = FakeEdinet({
         "2024-06-25": [
@@ -86,7 +82,6 @@ async def test_ac1_edinet_withdrawn_amended_and_filters(tmp_path) -> None:
     assert [f.accession for f in semiannual] == ["edinet-S1000004"]
 
 
-# AC-2: a JSON error body served with status 200 is an access error, not a package.
 async def test_ac2_edinet_json_body_is_not_a_package(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import SourceAccessError
 
@@ -98,7 +93,6 @@ async def test_ac2_edinet_json_body_is_not_a_package(tmp_path) -> None:
     assert EDINET_KEY not in str(raised.value)
 
 
-# AC-2/AC-5: a package without a public-document instance is rejected.
 @pytest.mark.parametrize("kind", ["edinet", "dart"])
 async def test_ac2_package_without_instance_is_rejected(tmp_path, kind) -> None:
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
@@ -117,7 +111,6 @@ async def test_ac2_package_without_instance_is_rejected(tmp_path, kind) -> None:
         await adapter.download_package(filing)
 
 
-# AC-3: a failing request's error and logs carry no key (DART, error path).
 async def test_ac3_dart_error_has_no_key(tmp_path, caplog) -> None:
     from sec_xbrl_warehouse.exceptions import SourceAccessError
 
@@ -128,7 +121,6 @@ async def test_ac3_dart_error_has_no_key(tmp_path, caplog) -> None:
     assert DART_KEY not in caplog.text
 
 
-# AC-4: DART pages through total_page; 3rd-quarter reports get 11014; entity filter is sent.
 async def test_ac4_dart_paging_and_q3(tmp_path) -> None:
     fake = FakeDart([
         [dart_item("20241114000001", "분기보고서 (2024.09)", date="20241114")],
@@ -150,7 +142,6 @@ async def test_ac4_dart_paging_and_q3(tmp_path) -> None:
     assert scoped.requests[0].url.params["corp_code"] == "00126380"
 
 
-# AC-6: EDINET fiscal fields come from jpdei facts when present (half-year → H1).
 def test_ac6_edinet_fiscal_from_jpdei(tmp_path) -> None:
     from sec_xbrl_warehouse.domain.enums import FactValueKind, PeriodKind
     from sec_xbrl_warehouse.domain.models import FilingRef
@@ -187,7 +178,6 @@ def test_ac6_edinet_fiscal_from_jpdei(tmp_path) -> None:
     assert (enriched.filing.fiscal_year, enriched.filing.fiscal_period) == (2025, "H1")
 
 
-# AC-4: without corp_code OpenDART searches at most 3 months, so longer windows are split.
 async def test_ac4_dart_long_window_is_split(tmp_path) -> None:
     fake = FakeDart([[]])
     await build("dart", tmp_path, fake).discover(request(filed_from=date(2024, 1, 15), filed_to=date(2024, 8, 10)))

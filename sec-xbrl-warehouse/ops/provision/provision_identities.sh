@@ -1,19 +1,7 @@
 #!/usr/bin/env bash
-# Create or update the least-privilege identities the Compose services use.
-#
-#   PostgreSQL  xbrl_worker (DML only), xbrl_api (CONNECT only)
-#   ClickHouse  xbrl_writer (SELECT, INSERT), xbrl_api (SELECT, budgeted profile)
-#   MinIO       created by the minio-init service (no delete permission)
-#
-# Run from sec-xbrl-warehouse/ after `docker compose up -d postgres clickhouse`
-# and the Alembic migrations. Idempotent: rerun it after changing a password.
-# Passwords come from the environment or .env; the defaults are development
-# values, which XBRL_ENV=production rejects.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-# Read KEY=VALUE lines from .env as data (values may contain spaces); variables
-# already set in the environment win.
 if [ -f .env ]; then
     while IFS='=' read -r key value; do
         case "$key" in '' | \#*) continue ;; esac
@@ -37,7 +25,7 @@ if docker compose version >/dev/null 2>&1; then compose=(docker compose); else c
     < ops/provision/postgres_roles.sql
 echo "PostgreSQL: xbrl_worker, xbrl_api"
 
-quote() {  # ClickHouse string literal
+quote() {
     local value=${1//\\/\\\\}
     printf "'%s'" "${value//\'/\\\'}"
 }

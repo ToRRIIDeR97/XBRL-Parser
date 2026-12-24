@@ -20,8 +20,6 @@ _SIZE_RE = re.compile(r"(?P<number>[\d,.]+)\s*(?P<unit>KB|MB|GB)", re.IGNORECASE
 
 
 class BulkCatalogService:
-    """Discover SEC bulk ZIPs from the human-facing catalog pages."""
-
     def __init__(self, http: SecHttpClient, catalog_urls: dict[DatasetKind, str]) -> None:
         self.http = http
         self.catalog_urls = catalog_urls
@@ -79,18 +77,6 @@ def parse_catalog_html(
     page_url: str,
     dataset: DatasetKind,
 ) -> tuple[DatasetArtifact, ...]:
-    """Parse all ZIP links and derive a stable source period.
-
-    SEC page markup is not an API contract. Therefore:
-    - accept both relative and absolute ZIP links;
-    - derive the period from file/link text rather than DOM position;
-    - de-duplicate by canonical URL;
-    - reject links outside `sec.gov`;
-    - sort oldest to newest;
-    - keep `published_label` for diagnostics.
-
-    A catalog snapshot fixture protects this parser against future markup drift.
-    """
     soup = BeautifulSoup(html, "html.parser")
     by_url: dict[str, DatasetArtifact] = {}
     for anchor in soup.find_all("a", href=True):

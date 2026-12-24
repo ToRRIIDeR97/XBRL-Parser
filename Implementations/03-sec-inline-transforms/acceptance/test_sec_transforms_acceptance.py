@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 03-sec-inline-transforms."""
-
 from __future__ import annotations
 
 import shutil
@@ -47,7 +45,6 @@ def _fact(bundle: XbrlExtractionBundle, name: str):
     return next(fact for fact in bundle.facts if fact.concept_name == name)
 
 
-# AC-1
 def test_ac1_ballot_box_checkboxes_become_booleans(bundle: XbrlExtractionBundle) -> None:
     annual = _fact(bundle, "AnnualReport")
     quarterly = _fact(bundle, "QuarterlyReport")
@@ -55,20 +52,17 @@ def test_ac1_ballot_box_checkboxes_become_booleans(bundle: XbrlExtractionBundle)
     assert (quarterly.value_kind, quarterly.value_boolean) == (FactValueKind.BOOLEAN, False)
 
 
-# AC-1
 def test_ac1_sec_code_transforms_produce_codes(bundle: XbrlExtractionBundle) -> None:
     assert _fact(bundle, "StateOfIncorporation").value_text == "CA"
     assert _fact(bundle, "SecurityExchange").value_text == "NASDAQ"
 
 
-# AC-2
 def test_ac2_sec_numeric_transforms_keep_numeric_values(bundle: XbrlExtractionBundle) -> None:
     shares = _fact(bundle, "Shares")
     assert shares.value_kind == FactValueKind.NUMERIC
     assert shares.value_decimal == Decimal("12000")
 
 
-# AC-3
 def test_ac3_known_sec_transforms_raise_no_invalid_transformation(
     bundle: XbrlExtractionBundle,
 ) -> None:

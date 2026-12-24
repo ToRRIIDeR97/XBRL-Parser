@@ -1,5 +1,3 @@
-"""Independent verification tests for 08-job-queue-hardening."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +16,6 @@ sql = importlib.import_module("conftest").sql
 OPS = Path(__file__).resolve().parents[3] / "sec-xbrl-warehouse" / "ops"
 
 
-# AC-1: permanent storage failures stay permanent.
 @pytest.mark.parametrize(
     "exc",
     [
@@ -34,7 +31,6 @@ def test_ac1_permanent_errors_are_not_retried(exc: Exception) -> None:
     assert not is_retryable_exception(exc)
 
 
-# AC-1: ClickHouse server-side transient codes are retryable.
 @pytest.mark.parametrize(
     "message",
     [
@@ -53,7 +49,6 @@ async def _control(settings):
     return PostgresControlRepository(settings)
 
 
-# AC-2: only dead jobs can be revived; others are refused.
 @pytest.mark.integration
 def test_ac2_retry_refuses_non_dead_jobs(postgres_settings) -> None:
     from sec_xbrl_warehouse.exceptions import StateTransitionError
@@ -73,7 +68,6 @@ def test_ac2_retry_refuses_non_dead_jobs(postgres_settings) -> None:
     assert [job.id for job in listed] == [job_id]
 
 
-# AC-4: backoff uses database time, not the worker host's clock.
 @pytest.mark.integration
 def test_ac4_backoff_ignores_skewed_host_clock(postgres_settings, monkeypatch) -> None:
     import sec_xbrl_warehouse.infrastructure.storage.postgres as postgres_module
@@ -100,7 +94,6 @@ def test_ac4_backoff_ignores_skewed_host_clock(postgres_settings, monkeypatch) -
     assert timedelta(0) <= delay <= timedelta(hours=1)
 
 
-# AC-4: retries are jittered and capped.
 @pytest.mark.integration
 def test_ac4_backoff_is_jittered_within_bounds(postgres_settings) -> None:
     async def run():
@@ -127,7 +120,6 @@ def test_ac4_backoff_is_jittered_within_bounds(postgres_settings) -> None:
     assert all(0 < value <= 3600 for value in seconds)
 
 
-# AC-5: a queue snapshot exposes backlog by state and the oldest ready job's age.
 @pytest.mark.integration
 def test_ac5_queue_snapshot_reports_backlog(postgres_settings) -> None:
     async def run():
@@ -145,7 +137,6 @@ def test_ac5_queue_snapshot_reports_backlog(postgres_settings) -> None:
     assert snapshot.oldest_ready_age_seconds >= 7000
 
 
-# AC-5: alert rules cover dead jobs and a stalled queue.
 def test_ac5_alert_rules_cover_queue_health() -> None:
     from sec_xbrl_warehouse.config_files import load_yaml
 

@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 11-metric-series-point-in-time."""
-
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
@@ -31,7 +29,6 @@ def _obs(metric, start, end, value, accession, accepted, fy, fp, filing_end, *, 
 
 
 def _fy2025_cash_flow():
-    """Apple-like fiscal year: 10-Qs report year-to-date cash flows only."""
     return [
         _obs("operating_cash_flow", "2024-09-29", "2024-12-28", 1243, "q1", "2025-01-31T06:00:00", 2025, "Q1", "2024-12-28"),
         _obs("operating_cash_flow", "2024-09-29", "2025-03-29", 2197, "q2", "2025-05-02T06:00:00", 2025, "Q2", "2025-03-29"),
@@ -40,7 +37,6 @@ def _fy2025_cash_flow():
     ]
 
 
-# AC-1
 def test_ac1_discrete_quarters_are_derived_from_year_to_date_values() -> None:
     from sec_xbrl_warehouse.normalization.series import build_series
 
@@ -60,7 +56,6 @@ def test_ac1_discrete_quarters_are_derived_from_year_to_date_values() -> None:
     assert [(p.fiscal_year, p.value) for p in annual] == [(2025, D(4162))]
 
 
-# AC-1
 def test_ac1_ttm_at_fiscal_year_end_equals_annual() -> None:
     from sec_xbrl_warehouse.normalization.series import build_series
 
@@ -70,7 +65,6 @@ def test_ac1_ttm_at_fiscal_year_end_equals_annual() -> None:
     ]
 
 
-# AC-2
 def test_ac2_point_in_time_and_restated_views() -> None:
     from sec_xbrl_warehouse.normalization.series import build_series
 
@@ -86,7 +80,6 @@ def test_ac2_point_in_time_and_restated_views() -> None:
     assert annual(view="latest", as_of=datetime(2024, 10, 1, tzinfo=UTC)) == []
 
 
-# AC-3
 def test_ac3_fact_rows_carry_filing_acceptance_time() -> None:
     from sec_xbrl_warehouse.domain.enums import FactValueKind, PeriodKind
     from sec_xbrl_warehouse.domain.models import FilingRef

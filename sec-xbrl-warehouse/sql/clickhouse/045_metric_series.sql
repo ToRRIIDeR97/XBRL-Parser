@@ -1,12 +1,3 @@
--- Standardized metric series (rebuilt per company from canonical_facts) and a
--- read-only mirror of the PostgreSQL companies table for ticker lookups.
-
--- One row per series point version. `view` is latest or as_reported; `known_from`
--- is when this version became known (as-of queries take the newest version with
--- known_from <= cutoff). Each rebuild writes a new `built_at`; readers use the
--- company's newest build, and merges replace older builds' rows with the same key
--- (no delete mutation per rebuild). Rows of points a newer build no longer has stay
--- until they are replaced and are never read.
 CREATE TABLE IF NOT EXISTS {{database}}.metric_series
 (
     cik UInt64 CODEC(T64, ZSTD(3)),

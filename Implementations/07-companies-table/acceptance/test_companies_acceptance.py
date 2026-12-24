@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 07-companies-table."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +10,6 @@ import pytest
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "submissions_company.json"
 
 
-# AC-1
 def test_ac1_company_is_parsed_from_submissions_json() -> None:
     from sec_xbrl_warehouse.ingestion.filing_discovery import parse_company
 
@@ -31,7 +28,6 @@ def test_ac1_company_is_parsed_from_submissions_json() -> None:
     assert company.former_names[0].valid_to == date(2019, 8, 5)
 
 
-# AC-3
 async def test_ac3_discovery_returns_company_without_extra_requests() -> None:
     from sec_xbrl_warehouse.ingestion.filing_discovery import SecSubmissionsDiscovery
 
@@ -52,7 +48,6 @@ async def test_ac3_discovery_returns_company_without_extra_requests() -> None:
     assert len(http.urls) == 1
 
 
-# AC-2
 @pytest.mark.integration
 def test_ac2_companies_persist_and_resolve_by_ticker(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository

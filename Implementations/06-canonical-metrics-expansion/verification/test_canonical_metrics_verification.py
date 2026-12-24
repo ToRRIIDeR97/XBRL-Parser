@@ -1,5 +1,3 @@
-"""Independent verification tests for 06-canonical-metrics-expansion."""
-
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +29,6 @@ def _mapper() -> CanonicalMapper:
     )
 
 
-# AC-2: seeds are internally consistent and cover IFRS for the core metrics.
 def test_ac2_seed_rules_are_consistent_and_cover_ifrs_core() -> None:
     mapper = _mapper()
     by_concept: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -45,7 +42,6 @@ def test_ac2_seed_rules_are_consistent_and_cover_ifrs_core() -> None:
     assert {"revenue", "net_income", "total_assets", "operating_cash_flow"} <= ifrs
 
 
-# AC-2: derived metrics declare a formula over known metrics and have no concept seeds.
 def test_ac2_derived_metrics_are_formulas_only() -> None:
     mapper = _mapper()
     seeded = {metric for metrics in mapper.candidate_rules.values() for metric in metrics}
@@ -67,7 +63,6 @@ async def _repository(settings):
     return repository
 
 
-# AC-3: an exact namespace mapping is more specific than a family mapping.
 @pytest.mark.integration
 def test_ac3_exact_namespace_beats_family(postgres_settings) -> None:
     async def run():
@@ -94,7 +89,6 @@ def test_ac3_exact_namespace_beats_family(postgres_settings) -> None:
     assert asyncio.run(run()) == (["gross_profit"], ["revenue"])
 
 
-# AC-3: family matching is strict about standard namespace URIs.
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("namespace", "expected"),
@@ -122,7 +116,6 @@ def test_ac3_family_matching_is_strict(postgres_settings, namespace: str, expect
     assert asyncio.run(run()) == expected
 
 
-# AC-5: re-mapping is enqueued per published filing, idempotent within one mapping epoch.
 @pytest.mark.integration
 def test_ac5_remap_enqueues_one_job_per_filing_per_epoch(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository

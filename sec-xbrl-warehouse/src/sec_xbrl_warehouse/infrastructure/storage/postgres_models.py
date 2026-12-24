@@ -90,7 +90,6 @@ class FilingRow(TimestampMixin, Base):
     is_inline_xbrl: Mapped[bool | None] = mapped_column(Boolean)
     package_object_key: Mapped[str | None] = mapped_column(Text)
     package_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
-    # The stored package manifest (`manifests/...`) that parse jobs load.
     manifest_object_key: Mapped[str | None] = mapped_column(Text)
     manifest_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
     latest_extraction_revision: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -120,7 +119,6 @@ class IngestionJobRow(TimestampMixin, Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # First deferral on a busy SEC egress lock since the job last ran; caps deferral.
     deferred_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -246,8 +244,6 @@ class ConceptMappingRow(Base):
 
 
 class MappingReviewRow(Base):
-    """One review per concept while open; `accession`/`fact_id` are the latest sample."""
-
     __tablename__ = "mapping_reviews"
     __table_args__ = (
         Index(
@@ -276,8 +272,6 @@ class MappingReviewRow(Base):
 
 
 class MappingReviewObservationRow(Base):
-    """Unmapped facts of a reviewed concept in one filing (idempotent per accession)."""
-
     __tablename__ = "mapping_review_observations"
 
     review_id: Mapped[UUID] = mapped_column(
@@ -294,8 +288,6 @@ class MappingReviewObservationRow(Base):
 
 
 class EntityKeyRow(Base):
-    """Entity key allocated to a non-SEC `(scheme, identifier)`; never reused (0008)."""
-
     __tablename__ = "entity_keys"
     __table_args__ = (
         UniqueConstraint("scheme", "identifier", name="uq_entity_keys_scheme_identifier"),
@@ -316,8 +308,6 @@ class EntityKeyRow(Base):
 
 
 class CompanyRow(TimestampMixin, Base):
-    """Issuer metadata from SEC submissions; tickers are upper-cased and unique per holder."""
-
     __tablename__ = "companies"
     __table_args__ = (Index("ix_companies_tickers", "tickers", postgresql_using="gin"),)
 

@@ -1,5 +1,3 @@
-"""Shared builders for 05 acceptance tests (kept local so tests stay self-contained)."""
-
 from __future__ import annotations
 
 import asyncio

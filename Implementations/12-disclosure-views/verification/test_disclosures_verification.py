@@ -1,5 +1,3 @@
-"""Independent verification tests for 12-disclosure-views."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -14,7 +12,6 @@ from sec_xbrl_warehouse.domain.enums import FactValueKind
 T = FactValueKind.TEXT
 
 
-# AC-1: share classes are summed; an absent dei fact leaves its field empty.
 def test_ac1_share_classes_sum_and_missing_fields_are_none() -> None:
     from sec_xbrl_warehouse.normalization.disclosures import cover_page
 
@@ -35,7 +32,6 @@ def test_ac1_share_classes_sum_and_missing_fields_are_none() -> None:
     assert page.amendment is None
 
 
-# AC-1: co-registrant (LegalEntityAxis) cover facts never override the registrant's own.
 def test_ac1_co_registrant_facts_are_ignored() -> None:
     from sec_xbrl_warehouse.normalization.disclosures import cover_page
 
@@ -51,7 +47,6 @@ def test_ac1_co_registrant_facts_are_ignored() -> None:
     assert page.registrant_name == "Parent Co"
 
 
-# AC-2: only allowlisted breakdown axes; other axes and consolidated facts are excluded.
 def test_ac2_non_breakdown_axes_and_consolidated_totals_are_excluded() -> None:
     from sec_xbrl_warehouse.normalization.disclosures import segment_rows
 
@@ -69,7 +64,6 @@ def test_ac2_non_breakdown_axes_and_consolidated_totals_are_excluded() -> None:
     assert [(row.axis, row.member_label, row.value) for row in rows] == [("product", "Services", Decimal(300))]
 
 
-# AC-2: a segment x product fact keeps both members; eliminations are flagged.
 def test_ac2_multi_axis_rows_and_eliminations() -> None:
     from sec_xbrl_warehouse.normalization.disclosures import segment_rows
 
@@ -90,7 +84,6 @@ def test_ac2_multi_axis_rows_and_eliminations() -> None:
     assert elimination.is_elimination
 
 
-# AC-3/AC-4: cover pages, segment rows and text blocks are queryable from ClickHouse.
 @pytest.mark.integration
 def test_ac4_views_return_latest_published_rows(clickhouse_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.clickhouse import ClickHouseWarehouse

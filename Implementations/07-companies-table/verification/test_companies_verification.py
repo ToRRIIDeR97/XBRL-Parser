@@ -1,5 +1,3 @@
-"""Independent verification tests for 07-companies-table."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +15,6 @@ def _payload(**updates: object) -> dict[str, object]:
     return payload
 
 
-# AC-1 boundaries: sparse and oddly typed submissions documents.
 def test_ac1_sparse_payload_keeps_unknowns_null() -> None:
     from sec_xbrl_warehouse.ingestion.filing_discovery import parse_company
 
@@ -46,7 +43,6 @@ def test_ac1_malformed_fiscal_year_end_is_rejected_not_stored() -> None:
     assert company.fiscal_year_end is None
 
 
-# AC-2/AC-4: re-upsert updates in place; tickers move between companies.
 @pytest.mark.integration
 def test_ac4_ticker_reassignment_moves_lookup(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository
@@ -77,7 +73,6 @@ def test_ac4_ticker_reassignment_moves_lookup(postgres_settings) -> None:
     assert missing is None
 
 
-# AC-5: the worker's discovery handler records companies for every CIK it sees.
 async def test_ac5_daily_discovery_enriches_unknown_ciks_once() -> None:
     from datetime import date
 

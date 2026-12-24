@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 10-financial-statement-lines."""
-
 from __future__ import annotations
 
 import shutil
@@ -41,7 +39,6 @@ def bundle(tmp_path_factory: pytest.TempPathFactory) -> XbrlExtractionBundle:
     return ArelleExtractor(settings).extract(package / "fs-20251231.xml", filing)
 
 
-# AC-1
 def test_ac1_role_definitions_are_extracted(bundle: XbrlExtractionBundle) -> None:
     roles = {role.role_uri: role for role in bundle.roles}
     balance = roles[ROLE + "BalanceSheet"]
@@ -51,7 +48,6 @@ def test_ac1_role_definitions_are_extracted(bundle: XbrlExtractionBundle) -> Non
     assert roles[ROLE + "RevenueDetails"].category == "disclosure"
 
 
-# AC-2
 def test_ac2_primary_statements_are_classified(bundle: XbrlExtractionBundle) -> None:
     from sec_xbrl_warehouse.normalization.statements import StatementKind, classify_roles
 
@@ -62,7 +58,6 @@ def test_ac2_primary_statements_are_classified(bundle: XbrlExtractionBundle) -> 
     }
 
 
-# AC-3
 def test_ac3_balance_sheet_lines_follow_presentation_with_labels_and_values(
     bundle: XbrlExtractionBundle,
 ) -> None:

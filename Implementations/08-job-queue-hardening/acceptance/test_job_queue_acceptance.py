@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 08-job-queue-hardening."""
-
 from __future__ import annotations
 
 import asyncio
@@ -19,7 +17,6 @@ def _client_error(code: str) -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": code}}, "PutObject")
 
 
-# AC-1
 @pytest.mark.parametrize(
     "exc",
     [
@@ -34,7 +31,6 @@ def test_ac1_transient_storage_errors_are_retryable(exc: Exception) -> None:
     assert is_retryable_exception(exc)
 
 
-# AC-1: wrapped in the warehouse's own error type, the cause still decides.
 def test_ac1_wrapped_transient_cause_is_retryable() -> None:
     try:
         try:
@@ -51,7 +47,6 @@ async def _enqueue(control, key: str, max_attempts: int = 5):
     )
 
 
-# AC-2
 @pytest.mark.integration
 def test_ac2_dead_job_can_be_listed_and_retried(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository
@@ -74,7 +69,6 @@ def test_ac2_dead_job_can_be_listed_and_retried(postgres_settings) -> None:
     assert again is not None and again.id == job_id and again.attempts == 1
 
 
-# AC-3
 @pytest.mark.integration
 def test_ac3_exhausted_job_is_dead_lettered_with_reason_and_next_job_claimed(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository

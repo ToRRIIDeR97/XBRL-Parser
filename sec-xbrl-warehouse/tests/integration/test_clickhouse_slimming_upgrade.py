@@ -1,11 +1,3 @@
-"""Upgrade a database created with the pre-slimming (main @ 8f16ca0) DDL.
-
-The fixture DDL in tests/fixtures/clickhouse_ddl_main is a verbatim copy of main's
-sql/clickhouse. Rows are written in the old encoding (hex strings, full concepts,
-every raw value), then `upgrade_ddl` rebuilds the tables and the reader queries must
-return the same results.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
@@ -165,7 +157,6 @@ def _bundle() -> XbrlExtractionBundle:
                 from_qname="us-gaap:IncomeStatementAbstract",
                 to_qname="us-gaap:Revenues",
             ),
-            # The filer labels us-gaap:Revenues in its own label linkbase.
             XbrlRelationship(
                 relationship_id=_h("label-arc"),
                 relationship_type=RelationshipType.LABEL,
@@ -208,7 +199,6 @@ def _canonical(bundle: XbrlExtractionBundle) -> CanonicalFact:
 
 
 def _insert_old(warehouse: ClickHouseWarehouse, table_name: str, table: pa.Table) -> None:
-    """Insert hex-encoded rows into an old-DDL table (only the columns it has)."""
     columns = set(warehouse._columns(table_name))
     keep = [name for name in table.column_names if name in columns]
     warehouse.client.insert_arrow(f"{warehouse.database}.{table_name}", table.select(keep))
@@ -312,7 +302,6 @@ def test_upgrade_from_main_ddl_keeps_query_results(clickhouse_settings: Settings
         }
         assert types["fact_id"] == "FixedString(32)"
         assert types["footnote_ids"] == "Array(FixedString(32))"
-        # Standard concepts moved to taxonomy_concepts; the backup keeps every row.
         assert warehouse.query("SELECT concept_name FROM xbrl_concepts ORDER BY concept_name") == [
             {"concept_name": "ServicesNetSales"}
         ]
@@ -323,7 +312,6 @@ def test_upgrade_from_main_ddl_keeps_query_results(clickhouse_settings: Settings
         assert warehouse.query(
             "SELECT concept_qname FROM v_filing_concepts_latest ORDER BY concept_qname"
         ) == [{"concept_qname": "ex:ServicesNetSales"}, {"concept_qname": "us-gaap:Revenues"}]
-        # The filer's labels stay with the filing; only taxonomy-owned labels are shared.
         revenues = next(
             c for c in silver_concepts_table(bundle).to_pylist() if c["concept_name"] == "Revenues"
         )
@@ -355,7 +343,6 @@ def test_upgrade_from_main_ddl_keeps_query_results(clickhouse_settings: Settings
             )
         ) == sorted(relationship.relationship_id for relationship in bundle.relationships)
 
-        # New writes land in the upgraded schema and read back identically.
         revised = bundle.model_copy(update={"extraction_revision": 2})
         warehouse.publish_xbrl_bundle(revised, warehouse.insert_xbrl_bundle(revised))
         rewritten = _rows(
@@ -387,7 +374,6 @@ def test_upgrade_from_main_ddl_keeps_query_results(clickhouse_settings: Settings
 
 
 def test_upgrade_of_hex_statement_and_disclosure_tables(clickhouse_settings: Settings) -> None:
-    """Plan 10-12 tables written with hex hashes (FixedString(64)/String) upgrade intact."""
     from sec_xbrl_warehouse.domain.xbrl import DimensionMember, XbrlRole
     from sec_xbrl_warehouse.infrastructure.storage.clickhouse import (
         cover_pages_table,
@@ -447,7 +433,6 @@ def test_upgrade_of_hex_statement_and_disclosure_tables(clickhouse_settings: Set
     )
     old_ddl = Path(admin.settings.temp_dir) / f"ddl-{database}"
     try:
-        # The plan 10-12 DDL before slimming: hex hashes.
         old_ddl.mkdir(parents=True)
         for path in sorted(Path("sql/clickhouse").glob("[0-9][0-9][0-9]_*.sql")):
             text = path.read_text(encoding="utf-8")
@@ -532,7 +517,6 @@ def test_upgrade_maps_non_hex_ids_like_new_writes(clickhouse_settings: Settings)
 
 
 def test_filer_labels_never_leak_to_another_filing(clickhouse_settings: Settings) -> None:
-    """Two filers label the same us-gaap concept differently; each sees its own labels."""
     from datetime import timedelta
 
     from sec_xbrl_warehouse.infrastructure.storage.clickhouse import taxonomy_concepts_table
@@ -588,7 +572,6 @@ def test_filer_labels_never_leak_to_another_filing(clickhouse_settings: Settings
             for row in silver_concepts_table(apple).to_pylist()
             if row["concept_name"] == "Revenues"
         )
-        # Taxonomy-owned labels (no filer label arc) are still shared once.
         assert warehouse.query(
             "SELECT count() AS n FROM taxonomy_concepts FINAL WHERE labels_json LIKE '%Other Corp%'"
         ) == [{"n": 0}]
@@ -601,12 +584,6 @@ def test_filer_labels_never_leak_to_another_filing(clickhouse_settings: Settings
 def test_upgrade_label_provenance_stays_bounded_with_large_metadata(
     clickhouse_settings: Settings,
 ) -> None:
-    """Real `metadata_json` embeds Arelle's validation log (about 1 MB per extraction).
-
-    The label-provenance check once joined that string onto every label arc and needed
-    over 4 GiB to upgrade 43 AAPL filings. It must stay small however large the
-    metadata and however many label arcs there are.
-    """
     admin = ClickHouseWarehouse(clickhouse_settings)
     database = f"xbrl_test_slim_{uuid4().hex[:12]}"
     assert database.startswith("xbrl_test_")

@@ -62,19 +62,11 @@ _SEC_TABLE_NAMES: dict[SecTable, str] = {
 
 
 class ClickHouseWarehouse:
-    """Arrow-first ClickHouse warehouse adapter.
-
-    All production writes should arrive as `pyarrow.Table` or
-    `pyarrow.RecordBatch`. The adapter intentionally refuses row-at-a-time
-    inserts because they are both slow and easy to make type-inconsistent.
-    """
-
     def __init__(
         self, settings: Settings, client: Any | None = None, *, read_only: bool = False
     ) -> None:
         self.settings = settings
         self.database = settings.clickhouse_database
-        # `taxonomy_concepts` row hashes inserted by this process (see insert_xbrl_bundle).
         self._taxonomy_rows: set[str] = set()
         self._taxonomy_lock = threading.Lock()
         if read_only and not settings.api_clickhouse_username and settings.env == "production":
@@ -122,9 +114,6 @@ class ClickHouseWarehouse:
             except ProgrammingError as exc:
                 if not read_only or "readonly" not in str(exc):
                     raise
-                # A `readonly = 1` reader profile fixes every setting, so the budgets
-                # can't be sent per query; the check below confirms the profile
-                # enforces them instead.
                 self.client = clickhouse_connect.get_client(**connection)
         if read_only:
             try:
@@ -166,7 +155,6 @@ class ClickHouseWarehouse:
         self.client.close()
 
     def apply_ddl(self, ddl_directory: Path) -> tuple[str, ...]:
-        """Render and execute all numbered ClickHouse SQL files in lexical order."""
         drift = self.schema_drift(ddl_directory)
         if drift:
             raise ConfigurationError(
@@ -201,7 +189,6 @@ class ClickHouseWarehouse:
         )
 
     def upgrade_ddl(self, ddl_directory: Path) -> dict[str, str]:
-        """Copy, count, atomically exchange, and retain every incompatible table."""
         definitions = self._table_definitions(ddl_directory)
         drift = self.schema_drift(ddl_directory)
         if drift:
@@ -236,7 +223,6 @@ class ClickHouseWarehouse:
             exchanged = False
             try:
                 with ExitStack() as merges:
-                    # Preserve physical rows while copying, including replay duplicates.
                     self.client.command(f"SYSTEM STOP MERGES {self.database}.{name}")
                     merges.callback(
                         self.client.command, f"SYSTEM START MERGES {self.database}.{name}"
@@ -264,7 +250,6 @@ class ClickHouseWarehouse:
                     target_contract = self._column_contract(temporary)
                     for column, (target_type, _, _) in target_contract.items():
                         if column not in source_contract:
-                            # New Nullable columns start as NULL for existing rows.
                             if target_type.startswith("nullable(") or (
                                 target_type.startswith("lowcardinality(nullable(")
                             ):
@@ -306,8 +291,6 @@ class ClickHouseWarehouse:
                         )
                     columns = ", ".join(common)
                     projection = ", ".join(selects)
-                    # xbrl_concepts keeps extension concepts; standard concepts move to
-                    # the shared taxonomy_concepts table (the backup keeps every row).
                     split = name == "xbrl_concepts" and "is_extension" in source_columns
                     where = " WHERE is_extension = 1" if split else ""
                     self.client.command(
@@ -343,26 +326,15 @@ class ClickHouseWarehouse:
                 if not exchanged:
                     self.client.command(f"DROP TABLE IF EXISTS {self.database}.{temporary}")
                 raise
-        # Create newly introduced tables and refresh views only after all swaps succeed.
         self.apply_ddl(ddl_directory)
         return backups
 
     def _move_taxonomy_concepts(
         self, definitions: dict[str, tuple[str, str]], source: str, contract: dict[str, Any]
     ) -> None:
-        """Copy a legacy table's standard concepts into `taxonomy_concepts` (deduplicated).
-
-        Labels of concepts a filing labels itself (a label arc in one of its own
-        documents, per `xbrl_relationships` and the published extraction's
-        `source_documents`) go to `xbrl_concept_labels` for that filing; only the
-        others' labels are shared. Rows of unpublished revisions share no labels.
-        """
         self.client.command(definitions["taxonomy_concepts"][0])
         self.client.command(definitions["xbrl_concept_labels"][0])
         db = self.database
-        # Unnest each extraction's own documents once into a small set. Joining
-        # `metadata_json` (about 1 MB per extraction: it embeds Arelle's validation
-        # log) onto every label arc made this upgrade exceed 4 GiB on 43 filings.
         own_documents = (
             f"SELECT accession, extraction_revision, arrayJoin(JSONExtract("
             f"metadata_json, 'source_documents', 'Array(String)')) FROM {db}.xbrl_extractions"
@@ -474,12 +446,6 @@ class ClickHouseWarehouse:
         return self._insert_sec_typed(SecTable.CAL, batch)
 
     def _insert_sec_typed(self, table: SecTable, batch: pa.RecordBatch | pa.Table) -> int:
-        """Validate and insert one typed/enriched SEC batch.
-
-        The incoming schema must match `sec_warehouse_schema(table)` exactly —
-        column order, types, decimal precision/scale, nullability, and ingest
-        lineage columns included.
-        """
         target = _SEC_TABLE_NAMES[table]
         arrow_table = batch if isinstance(batch, pa.Table) else pa.Table.from_batches([batch])
         require_exact_schema(
@@ -488,8 +454,6 @@ class ClickHouseWarehouse:
             name=f"{self.database}.{target}",
         )
         if table in {SecTable.NUM, SecTable.TXT}:
-            # Keep full-range dates in Parquet; ClickHouse's Arrow Date32 reader
-            # rejects years outside 1900..2299 even when the target is String.
             index = arrow_table.schema.get_field_index("ddate")
             arrow_table = arrow_table.set_column(
                 index, "ddate", arrow_table.column(index).cast(pa.string())
@@ -497,12 +461,6 @@ class ClickHouseWarehouse:
         return self._insert_arrow(target, arrow_table)
 
     def insert_xbrl_bundle(self, bundle: XbrlExtractionBundle) -> dict[str, int]:
-        """Persist all entities from one Arelle extraction at lineage level.
-
-        Includes the derived `roles`, `statement_lines` (primary statements as
-        presented), `cover_pages`, and `segment_facts`, so they publish with the same
-        revision marker.
-        """
         counts: dict[str, int] = {}
         for entity in XBRL_ENTITIES:
             counts[entity] = sum(
@@ -515,7 +473,6 @@ class ClickHouseWarehouse:
                     target="clickhouse",
                 )
             )
-        # The filing's own labels for standard concepts belong to this revision.
         counts["concept_labels"] = sum(
             self._insert_arrow("xbrl_concept_labels", table)
             for table in iter_xbrl_tables(
@@ -526,9 +483,6 @@ class ClickHouseWarehouse:
                 target="clickhouse",
             )
         )
-        # Standard concepts are shared across filings (not part of the revision's
-        # published row counts). A row's hash covers the stored row alone, so a row
-        # this process already inserted is skipped: re-inserting it changes nothing.
         for table in iter_xbrl_tables(
             bundle,
             "taxonomy_concepts",
@@ -551,7 +505,6 @@ class ClickHouseWarehouse:
         return counts
 
     def insert_canonical_facts(self, facts: Sequence[CanonicalFact]) -> int:
-        """Insert mapped facts with raw fact and mapping lineage."""
         if not facts:
             return 0
         validate_canonical_facts(facts)
@@ -578,12 +531,6 @@ class ClickHouseWarehouse:
         return written
 
     def publish_xbrl_bundle(self, bundle: XbrlExtractionBundle, counts: dict[str, int]) -> None:
-        """Verify all raw entities before exposing this immutable revision to readers.
-
-        Entities missing from `counts` (written before the derived entities existed)
-        are not checked. All counts run as one query; `xbrl_facts` is sorted by CIK,
-        so its count also filters on the filing's CIK.
-        """
         entities = [entity for entity in (*XBRL_ENTITIES, "concept_labels") if entity in counts]
         if entities:
             found = {
@@ -634,11 +581,9 @@ class ClickHouseWarehouse:
         return self.client.command(sql, parameters=parameters or {})
 
     def insert_metric_series(self, table: pa.Table) -> int:
-        """Append one company's rebuilt series rows (see `query.series`)."""
         return self._insert_arrow("metric_series", table)
 
     def upsert_company_mirror(self, company: Company) -> int:
-        """Mirror a PostgreSQL company row for read-only ticker lookups in ClickHouse."""
         table = pa.Table.from_pylist(
             [
                 {
@@ -690,21 +635,12 @@ class ClickHouseWarehouse:
 
     @staticmethod
     def _split_sql(sql: str) -> tuple[str, ...]:
-        """Split simple DDL files on semicolons outside quoted strings.
-
-        The checked-in DDL deliberately avoids procedures and semicolons inside
-        string literals. Replace this helper with a real SQL lexer if that changes.
-        """
         cleaned = re.sub(r"--.*?$", "", sql, flags=re.MULTILINE)
         return tuple(part.strip() for part in cleaned.split(";") if part.strip())
 
 
-# Upper bound on remembered `taxonomy_concepts` row hashes per process (each pinned
-# taxonomy year holds about 20,000 concepts).
 _TAXONOMY_ROW_CACHE = 1_000_000
 
-# SHA-256 identity and row hashes stored as FixedString(32) bytes in ClickHouse; the
-# v_* views return lower-case hex. SEC bulk tables keep their hex `_row_hash`.
 HASH_COLUMNS: dict[str, frozenset[str]] = {
     "xbrl_contexts": frozenset({"context_hash", "_row_hash"}),
     "xbrl_concepts": frozenset({"_row_hash"}),
@@ -731,13 +667,6 @@ _EMPTY_HASH = bytes(32)
 
 
 def hash_bytes(value: str | None) -> bytes | None:
-    """64-character hex SHA-256 -> its 32 bytes; '' (a tuple fact's context) -> zero bytes.
-
-    Pipeline identifiers are always hex SHA-256. Any other identifier (only test
-    fixtures use them) is stored as the SHA-256 of its text, the same mapping the
-    upgrade applies, so joins still match; outside tests this logs a warning,
-    because the view then can't return the original text.
-    """
     if value is None:
         return None
     if value == "":
@@ -750,7 +679,6 @@ def hash_bytes(value: str | None) -> bytes | None:
 
 
 def encode_hash_columns(table_name: str, table: pa.Table) -> pa.Table:
-    """Replace hex hash columns with `fixed_size_binary(32)` for a ClickHouse insert."""
     binary = pa.binary(32)
     arrays = HASH_ARRAY_COLUMNS.get(table_name, frozenset())
     for name in HASH_COLUMNS.get(table_name, frozenset()) | arrays:
@@ -775,12 +703,6 @@ def encode_hash_columns(table_name: str, table: pa.Table) -> pa.Table:
 
 
 def extraction_metadata_json(bundle: XbrlExtractionBundle) -> str:
-    """`xbrl_extractions.metadata_json`: the bundle metadata without Arelle's log.
-
-    The full validation log (about 1 MB per filing) stays in the saved extraction
-    checkpoint, and its issues are grouped in PostgreSQL `validation_issues`; here
-    only its record count is kept.
-    """
     provenance = dict(bundle.metadata.provenance)
     log = provenance.pop("validation_log", None)
     if isinstance(log, list | tuple):
@@ -789,7 +711,6 @@ def extraction_metadata_json(bundle: XbrlExtractionBundle) -> str:
 
 
 def validate_canonical_facts(facts: Sequence[CanonicalFact]) -> None:
-    """Reject canonical facts missing mapping lineage before any database write."""
     for fact in facts:
         if fact.mapping_id == UUID(int=0) or fact.mapping_version < 1:
             raise WarehouseWriteError(
@@ -805,12 +726,6 @@ def iter_xbrl_tables(
     *,
     target: str = "silver",
 ) -> Iterator[pa.Table]:
-    """Convert bounded entity groups, retaining only one Arrow table at a time.
-
-    `target="silver"` gives the lossless Parquet form (every concept, every raw
-    value); `target="clickhouse"` gives the slim ClickHouse form: extension concepts
-    only (`taxonomy_concepts` is its own entity there) and conditional raw values.
-    """
     if batch_rows < 1 or batch_bytes < 1:
         raise ValueError("Arrow batch budgets must be positive")
     if target not in {"silver", "clickhouse"}:
@@ -818,7 +733,6 @@ def iter_xbrl_tables(
     clickhouse = target == "clickhouse"
     build = {
         "contexts": contexts_table,
-        # ClickHouse rows are selected below, so both targets share the builder.
         "concepts": silver_concepts_table,
         "taxonomy_concepts": taxonomy_concepts_table,
         "concept_labels": concept_labels_table,
@@ -836,12 +750,8 @@ def iter_xbrl_tables(
 
     selected = xbrl_entity_records(bundle, entity)
     if clickhouse and entity == "concepts":
-        # Only extension concepts go to `xbrl_concepts`; filter before building and
-        # hashing rows instead of building the whole DTS and discarding most of it.
         selected = tuple(concept for concept in selected if concept.is_extension)
     elif entity == "concepts":
-        # Silver keeps the filing's own concepts here; the shared standard ones are
-        # written once per taxonomy version (`iter_shared_concept_tables`).
         selected = filing_concepts(bundle)
     records: list[Any] = []
     size = 0
@@ -869,12 +779,10 @@ XBRL_ENTITIES = (
     "cover_pages",
     "segment_facts",
 )
-# Entities derived from the bundle rather than stored on it.
 DERIVED_XBRL_ENTITIES = frozenset({"statement_lines", "cover_pages", "segment_facts"})
 
 
 def xbrl_entity_records(bundle: XbrlExtractionBundle, entity: str) -> Sequence[Any]:
-    """The records one entity table holds for a bundle."""
     if entity == "taxonomy_concepts":
         return tuple(concept for concept in bundle.concepts if not concept.is_extension)
     if entity == "concept_labels":
@@ -894,8 +802,6 @@ def xbrl_entity_records(bundle: XbrlExtractionBundle, entity: str) -> Sequence[A
 
 
 def filing_concepts(bundle: XbrlExtractionBundle) -> tuple[XbrlConcept, ...]:
-    """Concepts whose silver rows belong to this filing: extensions, and standard
-    concepts the filing labels itself (their labels are the filer's)."""
     filer = filer_labelled_concepts(bundle)
     return tuple(
         concept for concept in bundle.concepts if concept.is_extension or concept.qname in filer
@@ -908,13 +814,6 @@ SHARED_CONCEPTS_PREFIX = "silver/xbrl/taxonomy_concepts"
 def iter_shared_concept_tables(
     bundle: XbrlExtractionBundle, batch_rows: int, batch_bytes: int
 ) -> Iterator[tuple[str, pa.Table]]:
-    """`(prefix, table)` for the bundle's shared standard concepts, per taxonomy.
-
-    Rows are `taxonomy_concepts` rows without an ingest time, sorted by name, under
-    a prefix per namespace and taxonomy version. Filings that load the same
-    taxonomy produce the same bytes and so the same content-addressed object,
-    stored once. Together with `filing_concepts` they cover every concept.
-    """
     filer = filer_labelled_concepts(bundle)
     groups: dict[tuple[str, str], list[XbrlConcept]] = {}
     for concept in bundle.concepts:
@@ -936,7 +835,6 @@ def iter_shared_concept_tables(
 
 
 def _bounded(table: pa.Table, batch_bytes: int, entity: str) -> Iterator[pa.Table]:
-    """`table` split in halves until every piece fits `batch_bytes`."""
     if table.nbytes <= batch_bytes:
         yield table
     elif table.num_rows == 1:
@@ -1001,7 +899,6 @@ def _with_bundle(bundle: XbrlExtractionBundle, build: Any) -> Any:
 def cover_pages_table(
     bundle: XbrlExtractionBundle, pages: Sequence[CoverPage] | None = None
 ) -> pa.Table:
-    """The filing's cover page (one row; see `normalization.disclosures.cover_page`)."""
     selected = (cover_page(bundle),) if pages is None else pages
     rows = [
         {
@@ -1031,7 +928,6 @@ def cover_pages_table(
 def segment_facts_table(
     bundle: XbrlExtractionBundle, segments: Sequence[SegmentRow] | None = None
 ) -> pa.Table:
-    """Breakdown facts (see `normalization.disclosures.segment_rows`)."""
     selected = segment_rows(bundle) if segments is None else segments
     rows = [
         {
@@ -1076,7 +972,6 @@ def _revision_columns(bundle: XbrlExtractionBundle, payload: dict[str, Any]) -> 
 def statement_lines_table(
     bundle: XbrlExtractionBundle, lines: Sequence[StatementLine] | None = None
 ) -> pa.Table:
-    """One row per line; each line's values are parallel arrays (one entry per period)."""
     selected = build_statement_lines(bundle) if lines is None else lines
     rows = [
         {
@@ -1145,7 +1040,6 @@ def contexts_table(bundle: XbrlExtractionBundle) -> pa.Table:
 
 
 def concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
-    """The filing's extension concepts (ClickHouse `xbrl_concepts`)."""
     table = silver_concepts_table(bundle)
     import pyarrow.compute as pc
 
@@ -1153,12 +1047,6 @@ def concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
 
 
 def filer_labelled_concepts(bundle: XbrlExtractionBundle) -> frozenset[str]:
-    """QNames the filing labels itself: a label arc in one of the filing's documents.
-
-    SEC filings don't load the standard label linkbases, so these labels (for
-    example AAPL's terse label "Net sales" on a us-gaap revenue concept) belong to
-    the filer and must not be shared through `taxonomy_concepts`.
-    """
     own_documents = set(bundle.metadata.source_documents)
     return frozenset(
         relationship.from_qname
@@ -1169,13 +1057,6 @@ def filer_labelled_concepts(bundle: XbrlExtractionBundle) -> frozenset[str]:
 
 
 def taxonomy_concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
-    """Standard taxonomy concepts, keyed by concept and taxonomy version only.
-
-    Labels are kept only when taxonomy-owned (`labels_rank` 1); a concept the filing
-    labels itself gets `[]` and rank 0, and its labels go to `concept_labels_table`.
-    `_row_hash` covers the stored row alone, so identical concepts from different
-    filings are the same row.
-    """
     filer = filer_labelled_concepts(bundle)
     rows = []
     for concept in bundle.concepts:
@@ -1209,7 +1090,6 @@ def taxonomy_concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
 
 
 def concept_labels_table(bundle: XbrlExtractionBundle) -> pa.Table:
-    """The filing's labels for standard concepts it labels itself (`xbrl_concept_labels`)."""
     filer = filer_labelled_concepts(bundle)
     rows = []
     for concept in bundle.concepts:
@@ -1239,7 +1119,6 @@ def concept_labels_table(bundle: XbrlExtractionBundle) -> pa.Table:
 
 
 def silver_concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
-    """Every concept of the filing (silver Parquet keeps the full set)."""
     rows = []
     for concept in bundle.concepts:
         rows.append(
@@ -1273,11 +1152,6 @@ def silver_concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
 
 
 def facts_table(bundle: XbrlExtractionBundle) -> pa.Table:
-    """Facts for ClickHouse: `raw_value` is dropped when it equals the typed value.
-
-    `raw_value_scale` then records how the view re-renders it: the number of
-    fraction digits of a numeric value, or 0 for text equal to `value_text`.
-    """
     rows = []
     for row, fact in zip(_fact_rows(bundle), bundle.facts, strict=True):
         scale = raw_value_scale(fact)
@@ -1287,7 +1161,6 @@ def facts_table(bundle: XbrlExtractionBundle) -> pa.Table:
 
 
 def silver_facts_table(bundle: XbrlExtractionBundle) -> pa.Table:
-    """Facts with every raw value (silver Parquet stays lossless)."""
     return pa.Table.from_pylist(_fact_rows(bundle), schema=xbrl_warehouse_schema("facts"))
 
 
@@ -1295,13 +1168,6 @@ _PLAIN_DECIMAL = re.compile(r"-?\d+(?:\.(\d+))?")
 
 
 def raw_value_scale(fact: XbrlFact) -> int | None:
-    """None to keep `raw_value`; otherwise how to rebuild it exactly from the typed value.
-
-    Numeric: `raw_value == str(value_decimal)` in plain notation with at most 18
-    fraction digits (the stored scale) gives the fraction digit count. Text:
-    `raw_value == value_text` gives 0. Nil, boolean, and date facts, and facts
-    without a typed value, keep their raw value.
-    """
     if fact.raw_value is None or fact.is_nil:
         return None
     if fact.value_kind is FactValueKind.NUMERIC and fact.value_decimal is not None:
@@ -1545,7 +1411,6 @@ def _normalize_sql(value: str) -> str:
 
 
 def _ddl_columns(statement: str) -> dict[str, tuple[str, str, str]]:
-    # Repository DDL keeps one column per line; reject unsupported declarations.
     body = statement.split("\n(\n", 1)[1].split("\n)\n", 1)[0]
     columns = {}
     for line in body.splitlines():
@@ -1564,7 +1429,6 @@ def _ddl_columns(statement: str) -> dict[str, tuple[str, str, str]]:
 
 
 def _is_hash_encoding(table: str, column: str, source: str, target: str) -> bool:
-    """A hex hash column (FixedString(64)/String) becoming 32 raw bytes."""
     source, target = _normalize_sql(source), _normalize_sql(target)
     if column in HASH_COLUMNS.get(table, frozenset()):
         return target == "fixedstring(32)" and source in {"fixedstring(64)", "string"}
@@ -1577,7 +1441,6 @@ def _is_hash_encoding(table: str, column: str, source: str, target: str) -> bool
 
 
 def _hash_projection(column: str, target: str) -> str:
-    """SQL matching `hash_bytes`: hex digests -> bytes, blanks -> zero bytes, else SHA-256."""
     one = (
         "if(match(toString({x}), '^[0-9a-fA-F]{{64}}$'), unhex(toString({x})), "
         "if(replaceAll(toString({x}), '\\0', '') = '', '', "

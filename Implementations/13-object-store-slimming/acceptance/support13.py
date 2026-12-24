@@ -1,5 +1,3 @@
-"""Builders and fakes for 13 acceptance tests."""
-
 from __future__ import annotations
 
 from datetime import date, datetime

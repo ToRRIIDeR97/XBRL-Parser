@@ -1,5 +1,3 @@
-"""Independent verification tests for 04-local-taxonomy-packages."""
-
 from __future__ import annotations
 
 import shutil
@@ -68,7 +66,6 @@ def _entry(**updates: object) -> dict[str, object]:
     return entry
 
 
-# AC-2: offline mode still fails fast, naming the missing taxonomy (existing behavior).
 @pytest.mark.arelle
 def test_ac2_offline_without_package_fails_fast_naming_url(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.exceptions import XbrlExtractionError
@@ -91,7 +88,6 @@ def test_ac2_offline_without_package_fails_fast_naming_url(tmp_path: Path) -> No
         )
 
 
-# AC-3: an already verified package is not downloaded again (restart / re-run).
 async def test_ac3_sync_is_idempotent_for_verified_packages(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import sync_taxonomy_packages
 
@@ -104,7 +100,6 @@ async def test_ac3_sync_is_idempotent_for_verified_packages(tmp_path: Path) -> N
     assert [status.state for status in result] == ["ok"]
 
 
-# AC-3: only HTTPS URLs on the taxonomy allowlist are fetched.
 @pytest.mark.parametrize(
     "url",
     [
@@ -124,7 +119,6 @@ async def test_ac3_sync_refuses_urls_outside_policy(tmp_path: Path, url: str) ->
     assert http.urls == []
 
 
-# AC-4: status distinguishes corrupt, disabled and unsafe entries without network access.
 def test_ac4_status_reports_mismatch_disabled_and_unsafe_filename(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import package_status
 
@@ -142,7 +136,6 @@ def test_ac4_status_reports_mismatch_disabled_and_unsafe_filename(tmp_path: Path
     assert states == {"corrupt": "checksum_mismatch", "off": "disabled", "escape": "unsafe_path"}
 
 
-# AC-5: the shipped registry pins real packages with URL and checksum for every entry.
 def test_ac5_repository_registry_is_populated_and_pinned() -> None:
     from sec_xbrl_warehouse.config_files import load_yaml
 

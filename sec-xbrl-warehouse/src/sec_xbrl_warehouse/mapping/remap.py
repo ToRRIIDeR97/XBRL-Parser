@@ -1,5 +1,3 @@
-"""Re-apply approved mappings to filings that are already published."""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,14 +36,6 @@ class RemapControl(Protocol):
 async def enqueue_canonical_remap(
     control: RemapControl, *, epoch: str, accessions: Sequence[str] | None = None
 ) -> int:
-    """Enqueue one `map_canonical` job per published filing; return how many are new.
-
-    The payload is `{accession, extraction_revision}`; the worker loads the facts
-    from that revision's saved extraction. The idempotency key includes `epoch`
-    (a label for the set of approved mappings, such as a date), so re-running
-    with the same epoch enqueues nothing new and a new epoch maps every filing
-    again. Filings without a published extraction are skipped.
-    """
     if not epoch.strip() or ":" in epoch:
         raise ValueError("Remap epoch must be a non-empty label without ':'")
     created = 0
@@ -73,11 +63,6 @@ async def load_published_extraction(
     *,
     fiscal_focus: FiscalFocus | None = None,
 ) -> XbrlExtractionBundle:
-    """Load the saved (silver) extraction of a completed filing ingestion, checksum-verified.
-
-    Filing fiscal fields come from `fiscal_focus` (the worker passes
-    `SourceRegistry.fiscal_focus`, as parse does); without it, from SEC dei facts.
-    """
     pointer = await control.extraction_checkpoint(accession, revision)
     if pointer is None:
         raise XbrlExtractionError(
@@ -97,8 +82,6 @@ async def load_published_extraction(
         bundle = await asyncio.to_thread(read_bundle, path, settings.extraction_max_bytes)
     if bundle.filing.accession != accession or bundle.extraction_revision != revision:
         raise XbrlExtractionError("Saved extraction belongs to a different filing or revision")
-    # The saved extraction keeps discovery metadata; derive the fiscal fields as
-    # ingestion does, so canonical facts carry them. Diagnostics were recorded by parse.
     if fiscal_focus is not None:
         focused, _ = fiscal_focus(bundle)
         return focused

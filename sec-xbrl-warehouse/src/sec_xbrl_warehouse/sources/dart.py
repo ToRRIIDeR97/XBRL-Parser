@@ -1,18 +1,3 @@
-"""The DART source adapter: Korean periodic reports from the FSS's OpenDART API.
-
-Discovery pages the disclosure search (`/api/list.json`, `pblntf_ty=A` periodic
-disclosures) and keeps business (사업보고서), half-year (반기보고서) and quarterly
-(분기보고서) reports; each becomes a `FilingRef` keyed `dart-<rcept_no>` with an
-entity key allocated from the company's 8-digit corp_code and the report code as
-its form. A package is the original XBRL zip (`/api/fnlttXbrl.xml`); its entrypoint
-is the single `.xbrl` instance.
-
-The API key (`XBRL_DART_API_KEY`) goes only into the outgoing request's `crtfc_key`
-parameter. OpenDART answers errors with a status code in the body: `013` no data,
-`020` the key's daily call limit (about 20,000), `010`/`011`/`012`/`901` key or
-access problems.
-"""
-
 from __future__ import annotations
 
 import calendar
@@ -60,12 +45,9 @@ logger = get_logger(__name__)
 DART_SOURCE = "dart"
 DART_HOST = "opendart.fss.or.kr"
 DART_API = f"https://{DART_HOST}/api"
-# The entity scheme for DART's 8-digit company code (corp_code).
 DART_SCHEME = "https://opendart.fss.or.kr/corp_code"
 DART_KEY_PARAM = "crtfc_key"
 
-# opendart.fss.or.kr only; at most 1 request/s, one at a time. `dart_policy` adds
-# the warehouse user agent.
 DART_POLICY = SourcePolicy(
     code=DART_SOURCE,
     allowed_hosts=frozenset({DART_HOST}),
@@ -75,13 +57,8 @@ DART_POLICY = SourcePolicy(
     secret_params=frozenset({DART_KEY_PARAM}),
 )
 
-# Scheme-less taxonomy prefix for the FSS's DART taxonomy. Unverified (no filing was
-# fetched); confirm it with the canary's namespaces. No pinned package covers it, so
-# with `dart` enabled `taxonomy status` reports it `uncovered` (fail closed). Must
-# match `source_required_prefixes.dart` in `config/taxonomy_packages.yml`.
 DART_TAXONOMY_PREFIXES: tuple[str, ...] = ("dart.fss.or.kr/",)
 
-# Report codes (reprt_code) and the fiscal period each one covers.
 ANNUAL, HALF_YEAR, FIRST_QUARTER, THIRD_QUARTER = "11011", "11012", "11013", "11014"
 REPORT_PERIODS = {ANNUAL: "FY", HALF_YEAR: "H1", FIRST_QUARTER: "Q1", THIRD_QUARTER: "Q3"}
 
@@ -94,25 +71,16 @@ _REPORT = re.compile(
 )
 _KINDS = {"사업보고서": ANNUAL, "반기보고서": HALF_YEAR}
 _QUARTERS = {"03": FIRST_QUARTER, "09": THIRD_QUARTER}
-# Remark (`rm`) flag for a withdrawn filing (철회).
 _WITHDRAWN = "철"
 
 
 def dart_policy(settings: Settings) -> SourcePolicy:
-    """`DART_POLICY` with the warehouse user agent."""
     return replace(
         DART_POLICY, headers={**DART_POLICY.headers, "User-Agent": settings.sec_user_agent}
     )
 
 
 def search_windows(start: date, end: date, by_company: bool) -> list[tuple[date, date]]:
-    """The `(bgn_de, end_de)` searches covering `[start, end]`, in order.
-
-    With a corp_code the window is one search. Without one each search runs from its
-    start date to the day before the same day three calendar months later (a day the
-    month lacks becomes its last day), or to `end` if earlier; the next search starts
-    the following day, so no day is skipped or searched twice.
-    """
     if by_company:
         return [(start, end)]
     windows: list[tuple[date, date]] = []
@@ -130,13 +98,6 @@ def _add_months(day: date, months: int) -> date:
 
 
 def report_code(report_name: str) -> tuple[str, date, bool] | None:
-    """`(reprt_code, period end, is_amendment)` for a periodic report name, else None.
-
-    `사업보고서 (2023.12)` is 11011, `반기보고서` 11012, and `분기보고서` 11013 for a
-    March period or 11014 for September (other quarter months have no code to infer
-    without the fiscal year end, so they return None). A leading `[기재정정]` or
-    `[첨부정정]` tag marks a correction.
-    """
     match = _REPORT.match(report_name)
     if match is None:
         return None
@@ -151,12 +112,6 @@ def report_code(report_name: str) -> tuple[str, date, bool] | None:
 
 
 class DartSourceAdapter:
-    """Discovery, package download, and fiscal focus for OpenDART.
-
-    `http` is the source's `SourceHttpClient` (None on parse-only workers, which only
-    use `fiscal_focus`); `entity_keys` allocates entity keys (the control repository).
-    """
-
     code = DART_SOURCE
     taxonomy_prefixes = DART_TAXONOMY_PREFIXES
 
@@ -172,17 +127,7 @@ class DartSourceAdapter:
         self.object_store = object_store
         self.entity_keys = entity_keys
 
-    # Discovery -------------------------------------------------------------------
-
     async def discover(self, request: DiscoveryRequest) -> DiscoveryResult:
-        """Periodic reports received in `[filed_from, filed_to]`, every result page.
-
-        Without a corp_code OpenDART searches at most three months, so the window is
-        split into consecutive searches (`search_windows`), each paged to `total_page`;
-        with one it is sent whole. Status `013` (no data) is an empty search;
-        `020` (daily limit) raises `SourceRateLimited`; any other non-`000` status
-        raises `SourceAccessError`.
-        """
         key = required_key(self.settings.dart_api_key, "DART", "XBRL_DART_API_KEY")
         if request.filed_from is None or request.filed_to is None:
             raise ValueError("DART discovery needs filed_from and filed_to")
@@ -254,7 +199,6 @@ class DartSourceAdapter:
     async def _filing(
         self, item: dict[str, Any], keys: dict[str, int], forms: frozenset[str]
     ) -> FilingRef | None:
-        """The item as a `FilingRef`; None for other reports or forms not requested."""
         name = item.get("report_nm")
         parsed = report_code(name) if isinstance(name, str) else None
         if parsed is None or (forms and parsed[0] not in forms):
@@ -296,14 +240,7 @@ class DartSourceAdapter:
         except ValueError as exc:
             raise _Skip(f"invalid filing reference: {exc}") from None
 
-    # Package download ------------------------------------------------------------
-
     async def download_package(self, filing: FilingRef) -> FilingPackageManifest:
-        """Download the original XBRL zip for the report, validate it, store it once.
-
-        A body that isn't a zip is OpenDART's status message: `020` raises
-        `SourceRateLimited`, anything else `SourceAccessError`; nothing is stored.
-        """
         key = required_key(self.settings.dart_api_key, "DART", "XBRL_DART_API_KEY")
         if filing_source(filing.accession) != DART_SOURCE:
             raise UnsupportedSourceError(
@@ -340,13 +277,9 @@ class DartSourceAdapter:
                 entrypoint=_instance,
             )
 
-    # Fiscal focus ----------------------------------------------------------------
-
     def fiscal_focus(
         self, bundle: XbrlExtractionBundle
     ) -> tuple[XbrlExtractionBundle, Sequence[ValidationIssue]]:
-        """The report code's period (11011 `FY`, 11012 `H1`, 11013 `Q1`, 11014 `Q3`)
-        and the report period's end year."""
         filing = bundle.filing
         period = REPORT_PERIODS.get(filing.form)
         if period is None:
@@ -369,11 +302,10 @@ class DartSourceAdapter:
 
 
 class _Skip(Exception):
-    """A DART periodic report that can't become a safe `FilingRef`."""
+    pass
 
 
 def _next_reset() -> datetime:
-    """Shortly after the next midnight in Korea, when the daily call count resets."""
     tomorrow = datetime.now(_KST).date() + timedelta(days=1)
     return datetime.combine(tomorrow, time(0, 5), tzinfo=_KST).astimezone(UTC)
 
@@ -394,7 +326,6 @@ _XML_MESSAGE = re.compile(rb"<message>(.{0,400}?)</message>", re.DOTALL)
 
 
 def _raise_body_error(body: bytes, accession: str) -> None:
-    """A download that returned OpenDART's status message (XML or JSON), not a zip."""
     status: str | None = None
     message: object = ""
     match = _XML_STATUS.search(body)

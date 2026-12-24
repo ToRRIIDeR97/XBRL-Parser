@@ -82,7 +82,6 @@ def main() -> None:
 
 
 def _container_memory_limit() -> int | None:
-    """The cgroup memory limit in bytes, or None when unlimited or not in a container."""
     for path in (
         Path("/sys/fs/cgroup/memory.max"),
         Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
@@ -94,12 +93,11 @@ def _container_memory_limit() -> int | None:
         if text == "max" or not text.isdigit():
             return None
         value = int(text)
-        return None if value >= 1 << 60 else value  # cgroup v1 "unlimited"
+        return None if value >= 1 << 60 else value
     return None
 
 
 def _worker_memory_check(settings: Settings, limit: int | None = None) -> tuple[str, bool, str]:
-    """`worker_concurrency` Arelle children must fit the container's memory limit."""
     needed = settings.worker_concurrency * settings.arelle_memory_limit_bytes
     limit = _container_memory_limit() if limit is None else limit
     summary = (
@@ -117,7 +115,6 @@ def _worker_memory_check(settings: Settings, limit: int | None = None) -> tuple[
 
 
 def _taxonomy_package_check(settings: Settings) -> tuple[str, bool, str]:
-    """Every enabled package verified; production must parse offline."""
     try:
         statuses = package_status(settings)
     except Exception as exc:
@@ -434,7 +431,6 @@ async def _run_worker(job_types: list[JobType] | None = None) -> None:
         settings.worker_metrics_port, addr=settings.worker_metrics_host
     )
     control = PostgresControlRepository(settings)
-    # Scrapes run in the metrics server thread and reuse the worker's pool on its loop.
     collector = QueueCollector(
         snapshot_on_loop(lambda: control.queue_snapshot(), asyncio.get_running_loop(), timeout=5.0)
     )
@@ -483,7 +479,6 @@ async def _enqueue_filing(filing: FilingRef, revision: int) -> None:
     settings = get_settings()
     control = PostgresControlRepository(settings)
     try:
-        # fetch_filing downloads (SEC) and enqueues parse_filing for the revision.
         job_id = await control.enqueue_job(
             job_type=JobType.FETCH_FILING.value,
             idempotency_key=f"fetch:{filing.accession}:{revision}",
@@ -819,7 +814,6 @@ def inbox_check(
     out = Console(highlight=False, soft_wrap=True)
 
     def say(line: str) -> None:
-        # Index values are untrusted: never pass control characters to the terminal.
         out.print(_printable(line), markup=False)
 
     root = inbox_root(settings, profile.code)
@@ -856,7 +850,6 @@ def inbox_check(
 
 
 def _printable(text: str) -> str:
-    """`text` with every non-printable character escaped (`\\x1b`, `\\u202e`, ...)."""
     return "".join(
         char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
         for char in text

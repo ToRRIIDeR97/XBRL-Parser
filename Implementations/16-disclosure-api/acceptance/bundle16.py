@@ -1,5 +1,3 @@
-"""Synthetic bundle builder for the acceptance tests of 16-disclosure-api."""
-
 from __future__ import annotations
 
 from datetime import UTC, date, datetime

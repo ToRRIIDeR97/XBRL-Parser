@@ -20,13 +20,6 @@ _CODE_REJECT_SEVERITIES: dict[str, Severity] = {}
 
 
 class ArelleIssueNormalizer:
-    """Normalize Arelle logger records into domain `ValidationIssue` objects.
-
-    Original message codes and source locations are retained: `code` keeps the
-    Arelle code verbatim, `details` keeps the recorded structure (args, file,
-    line, column) plus a truncated original message when truncation occurs.
-    """
-
     def __init__(
         self,
         *,
@@ -98,7 +91,6 @@ class ArelleIssueNormalizer:
 
 
 def reject_fatal_issues(issues: Iterable[ValidationIssue]) -> None:
-    """Raise when any FATAL issue is present regardless of configuration."""
     fatal = [issue for issue in issues if issue.severity is Severity.FATAL]
     if fatal:
         codes = sorted({item.code for item in fatal})
@@ -109,7 +101,6 @@ def reject_configured_issues(
     issues: Iterable[ValidationIssue],
     reject_severities: Sequence[Severity],
 ) -> tuple[ValidationIssue, ...]:
-    """Return issues at or above a rejection severity threshold."""
     blocked = frozenset(reject_severities)
     return tuple(issue for issue in issues if issue.severity in blocked)
 
@@ -128,7 +119,6 @@ def _stringify(value: Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, (list, tuple, dict)):
-        # Arelle log records may carry structured args here.
         return str(value)
     return str(value)
 

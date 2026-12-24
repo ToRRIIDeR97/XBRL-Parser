@@ -39,7 +39,6 @@ logger = get_logger(__name__)
 JobHandler = Callable[[JobRecord], Coroutine[Any, Any, dict[str, Any] | None]]
 
 
-# Job types that send a filing source's traffic (its client and egress lock).
 SOURCE_JOB_TYPES = frozenset(
     {
         JobType.FETCH_FILING,
@@ -47,24 +46,19 @@ SOURCE_JOB_TYPES = frozenset(
         JobType.DISCOVER_FILINGS,
     }
 )
-# Job types that send SEC traffic: the filing jobs plus the SEC-only bulk download.
 SEC_JOB_TYPES = SOURCE_JOB_TYPES | {JobType.DOWNLOAD_BULK}
-# Job types whose completion queues a `rebuild_series` job for the company.
 SERIES_SOURCE_JOB_TYPES = frozenset(
     {JobType.INGEST_FILING, JobType.PARSE_FILING, JobType.MAP_CANONICAL}
 )
-# Job types that run Arelle (online Arelle may resolve taxonomies from SEC hosts).
 EXTRACTION_JOB_TYPES = frozenset({JobType.INGEST_FILING, JobType.PARSE_FILING})
 
 
 def requires_network(job_types: Sequence[JobType] | None, source: str) -> bool:
-    """Whether a worker claiming `job_types` (None: every type) needs `source`'s client."""
     network = SEC_JOB_TYPES if source == SEC_SOURCE else SOURCE_JOB_TYPES
     return job_types is None or bool(network.intersection(job_types))
 
 
 def requires_sec(job_types: Sequence[JobType] | None) -> bool:
-    """Whether a worker claiming `job_types` (None: every type) needs an SEC client."""
     return requires_network(job_types, SEC_SOURCE)
 
 
@@ -74,17 +68,6 @@ async def runtime_services(
     control: PostgresControlRepository,
     job_types: Sequence[JobType] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Own the network clients used by the worker's job types.
-
-    The source registry holds one adapter per `XBRL_ENABLED_SOURCES` entry. A
-    source's client (and its egress lock, taken on the first request) is built only
-    when the worker's job types need it (`requires_network`); the SEC client also
-    serves the SEC-only bulk download. A worker without the SEC client that may run
-    Arelle in online mode (`XBRL_ARELLE_OFFLINE=false`) still takes the SEC egress
-    lock lazily, before its first extraction; with offline Arelle it never touches it.
-    Inbox sources (`nse`, `mca`, `acra`) read operator files from `XBRL_INBOX_DIR` and
-    get no client or lock.
-    """
     from sec_xbrl_warehouse.config_files import load_yaml
     from sec_xbrl_warehouse.infrastructure.http.egress_lock import (
         LazyEgress,
@@ -118,9 +101,6 @@ async def runtime_services(
     from sec_xbrl_warehouse.sources.registry import SourceRegistry, source_policies
     from sec_xbrl_warehouse.sources.sec import SecSourceAdapter
 
-    # Each source plan adds its adapter (with a `SourceHttpClient` and
-    # `SourceEgressLock` when `requires_network`) here. Inbox sources (operator files
-    # on local disk) have no policy, client, or lock.
     policies = source_policies(settings)
     unimplemented = [
         code
@@ -129,8 +109,6 @@ async def runtime_services(
     ]
     if unimplemented:
         raise ConfigurationError(f"No adapter is implemented for enabled sources {unimplemented}")
-    # EDINET and DART need the operator's own API key; a worker that would send their
-    # requests refuses to start without it (parse-only workers never send any).
     keyed: tuple[tuple[str, Any, Any, str], ...] = (
         (EDINET_SOURCE, EdinetSourceAdapter, settings.edinet_api_key, "EDINET"),
         (DART_SOURCE, DartSourceAdapter, settings.dart_api_key, "DART"),
@@ -142,7 +120,7 @@ async def runtime_services(
     sources = load_yaml(settings.config_dir / "sources.yml")["sec"]
     store = create_object_store(settings)
     await asyncio.to_thread(store.ensure_bucket)
-    control.object_store = store  # parse jobs load stored manifests
+    control.object_store = store
     warehouse = await asyncio.to_thread(ClickHouseWarehouse, settings)
     extractor = ArelleExtractor(settings)
     lazy_egress: LazyEgress | None = None
@@ -176,7 +154,6 @@ async def runtime_services(
                 store,
                 settings=settings,
             )
-            # Without `http` this only materializes and archives stored packages.
             packages = FilingPackageDownloader(settings, http, store)
             adapters: list[SourceAdapter] = []
             if SEC_SOURCE in settings.enabled_sources:
@@ -207,7 +184,6 @@ async def runtime_services(
             if ESEF_SOURCE in settings.enabled_sources:
                 esef_http: SourceHttpClient | None = None
                 if requires_network(job_types, ESEF_SOURCE):
-                    # filings.xbrl.org gets the same operator identity as the SEC.
                     settings.assert_sec_identity()
                     esef_http = await stack.enter_async_context(
                         SourceHttpClient(
@@ -222,7 +198,6 @@ async def runtime_services(
                     continue
                 keyed_http: SourceHttpClient | None = None
                 if requires_network(job_types, code):
-                    # The regulators get the same operator identity as the SEC.
                     settings.assert_sec_identity()
                     keyed_http = await stack.enter_async_context(
                         SourceHttpClient(
@@ -274,8 +249,6 @@ async def runtime_services(
 
 
 class Worker:
-    """PostgreSQL-backed worker with graceful shutdown and stage handlers."""
-
     def __init__(
         self,
         settings: Settings,
@@ -288,8 +261,6 @@ class Worker:
         self.handlers = handlers
         self.job_types = tuple(job_types) if job_types else None
         if self.job_types and SERIES_SOURCE_JOB_TYPES.intersection(self.job_types):
-            # Jobs that queue a series rebuild bring their follow-up job type along,
-            # so `--job-type parse_filing` workers also run the rebuilds.
             self.job_types = tuple(dict.fromkeys((*self.job_types, JobType.REBUILD_SERIES)))
         self._stopping = asyncio.Event()
 
@@ -301,8 +272,6 @@ class Worker:
         for signal_name in (signal.SIGINT, signal.SIGTERM):
             with contextlib.suppress(NotImplementedError):
                 loop.add_signal_handler(signal_name, self.stop)
-        # Up to `worker_concurrency` jobs run at once, each with its own heartbeat,
-        # lease, and checkpoint ownership; a job is claimed only when a slot is free.
         running: set[asyncio.Task[None]] = set()
         try:
             while not self._stopping.is_set():
@@ -327,14 +296,12 @@ class Worker:
                 running.add(task)
                 task.add_done_callback(running.discard)
         finally:
-            # Graceful stop: running jobs finish (or checkpoint) before the worker exits.
             if running:
                 await asyncio.gather(*running, return_exceptions=True)
 
     async def _wait(
         self, running: set[asyncio.Task[None]], poll_seconds: float | None = None
     ) -> None:
-        """Until a running job finishes, the worker is stopped, or `poll_seconds` pass."""
         stopping = asyncio.create_task(self._stopping.wait())
         try:
             await asyncio.wait(
@@ -378,8 +345,6 @@ class Worker:
         except asyncio.CancelledError:
             raise
         except EgressBusyError as exc:
-            # Another process is sending this source's traffic: defer without spending
-            # an attempt.
             logger.warning(
                 "sec_egress_busy" if isinstance(exc, SecEgressBusyError) else "egress_busy",
                 job_id=str(job.id),
@@ -439,12 +404,6 @@ def build_handlers(
     settings: Settings | None = None,
     services: dict[str, Any] | None = None,
 ) -> dict[JobType, JobHandler]:
-    """Construct concrete handlers and their dependencies.
-
-    Each handler is thin: validate the versioned payload, call one application
-    service, and return a small checkpoint/result object. Pipeline logic stays in
-    the application services.
-    """
     handlers: dict[JobType, JobHandler] = {}
     if services is None:
         raise ValueError("Worker services must be constructed before registering handlers")
@@ -551,13 +510,12 @@ def build_handlers(
                 run_settings,
                 accession,
                 revision,
-                # Same per-source fiscal focus as parse (SEC: dei facts).
                 fiscal_focus=registry.fiscal_focus if registry is not None else None,
             )
             mapped = 0
             async for canonical in mapper.map_batches(
                 bundle.facts,
-                bundle.filing,  # fiscal fields come from the extraction's dei facts
+                bundle.filing,
                 extraction_revision=revision,
                 batch_bytes=run_settings.arrow_batch_bytes,
             ):
@@ -577,7 +535,6 @@ def build_handlers(
         cik = int(job.payload["cik"])
         result = await _rebuild_series(services, cik)
         if result["status"] == "failed":
-            # A queued rebuild is retried like any job (the inline one was not).
             raise RuntimeError(f"Series rebuild failed for CIK {cik}: {result['error']}")
         return {"cik": cik, **result}
 
@@ -588,19 +545,16 @@ def build_handlers(
             from sec_xbrl_warehouse.domain.sources import filing_source, is_source_code
             from sec_xbrl_warehouse.sources.base import DiscoveryRequest
 
-            # Only a missing key means SEC; an empty or malformed value never falls back.
             source = job.payload.get("source", SEC_SOURCE)
             if not is_source_code(source):
                 raise UnsupportedSourceError(f"Invalid discovery source: {source!r}")
-            # An unknown or disabled source raises `UnsupportedSourceError` (never retried).
             adapter = _discovery_adapter(services, settings, source)
             forms = job.payload.get("forms")
             if forms is None:
-                # The configured default forms are SEC form types.
                 forms = services.get("forms", ()) if source == SEC_SOURCE else ()
             entity = job.payload.get("entity")
             if entity is None and job.payload.get("cik") is not None:
-                entity = int(job.payload["cik"])  # legacy SEC payload
+                entity = int(job.payload["cik"])
             found = await adapter.discover(
                 DiscoveryRequest(
                     filed_from=_payload_date(job.payload.get("filed_from")),
@@ -640,11 +594,6 @@ def build_handlers(
 
 
 def _discovery_adapter(services: dict[str, Any], settings: Settings | None, source: str) -> Any:
-    """The source's adapter from the registry, or an SEC adapter over legacy services.
-
-    Services without a `sources` registry (older callers and test doubles) carry
-    `discovery`, `submissions`, and `http` directly; they serve SEC discovery only.
-    """
     registry = services.get("sources")
     if registry is not None:
         return registry.adapter(source)
@@ -670,8 +619,6 @@ def _discovery_adapter(services: dict[str, Any], settings: Settings | None, sour
 
 
 class _MirroredCompanies:
-    """Company writes go to PostgreSQL and, when available, the ClickHouse mirror."""
-
     def __init__(self, control: Any, warehouse: Any) -> None:
         self.control = control
         self.warehouse = warehouse
@@ -691,11 +638,6 @@ class _MirroredCompanies:
 async def _queue_series(
     services: dict[str, Any], settings: Settings | None, cik: int
 ) -> dict[str, Any]:
-    """Queue the company's coalesced `rebuild_series` job, or rebuild inline.
-
-    Control repositories without `enqueue_series_rebuild` (test doubles) rebuild
-    inline as before.
-    """
     enqueue = getattr(services.get("control"), "enqueue_series_rebuild", None)
     if enqueue is None:
         return await _rebuild_series(services, cik)
@@ -709,11 +651,6 @@ async def _queue_series(
 
 
 async def _rebuild_series(services: dict[str, Any], cik: int) -> dict[str, Any]:
-    """Rebuild a company's metric series after new canonical facts.
-
-    Derived data: a failure is logged and reported in the job result instead of
-    failing (and re-running) the ingest. `series rebuild --cik` repairs it.
-    """
     warehouse = services.get("warehouse")
     mapper = services.get("mapper")
     if warehouse is None or not hasattr(warehouse, "insert_metric_series"):
@@ -740,7 +677,6 @@ async def _rebuild_series(services: dict[str, Any], cik: int) -> dict[str, Any]:
 
 
 async def _filing_cik(services: dict[str, Any], accession: str) -> int | None:
-    """The filing's CIK for the series rebuild (from its stored manifest)."""
     getter = getattr(services.get("control"), "get_filing_manifest", None)
     if getter is None:
         return None
@@ -758,30 +694,27 @@ def _payload_date(value: Any) -> Any:
     return date.fromisoformat(str(value)) if value else None
 
 
-# ClickHouse server error codes that clear on their own (load, merges, restarts).
-# 164 READONLY is a permission/settings error and stays permanent.
 TRANSIENT_CLICKHOUSE_CODES = frozenset(
     {
-        3,  # UNEXPECTED_END_OF_FILE (connection dropped mid-read)
-        32,  # ATTEMPT_TO_READ_AFTER_EOF (connection dropped mid-read)
-        159,  # TIMEOUT_EXCEEDED
-        202,  # TOO_MANY_SIMULTANEOUS_QUERIES
-        203,  # NO_FREE_CONNECTION
-        209,  # SOCKET_TIMEOUT
-        210,  # NETWORK_ERROR
-        236,  # ABORTED
-        241,  # MEMORY_LIMIT_EXCEEDED
-        242,  # TABLE_IS_READ_ONLY (replica temporarily read-only)
-        244,  # UNEXPECTED_ZOOKEEPER_ERROR
-        252,  # TOO_MANY_PARTS
-        285,  # TOO_FEW_LIVE_REPLICAS
-        319,  # UNKNOWN_STATUS_OF_INSERT
-        394,  # QUERY_WAS_CANCELLED
-        425,  # SYSTEM_ERROR
-        999,  # KEEPER_EXCEPTION
+        3,
+        32,
+        159,
+        202,
+        203,
+        209,
+        210,
+        236,
+        241,
+        242,
+        244,
+        252,
+        285,
+        319,
+        394,
+        425,
+        999,
     }
 )
-# S3/MinIO error codes worth retrying; others (AccessDenied, NoSuchBucket) are permanent.
 TRANSIENT_S3_CODES = frozenset(
     {
         "SlowDown",
@@ -800,12 +733,6 @@ _CLICKHOUSE_CODE = re.compile(r"\bCode:\s*(\d+)")
 
 
 def is_retryable_exception(exc: BaseException) -> bool:
-    """Classify network, timeout, and temporary storage failures as retryable.
-
-    Wrapped errors (for example a `WarehouseWriteError` raised from a ClickHouse
-    or S3 error) are classified by their `__cause__`. Integrity, schema drift,
-    ClickHouse syntax/missing-table, and S3 permission/bucket errors stay permanent.
-    """
     if isinstance(exc, (ArtifactIntegrityError, SchemaDriftError, UnsupportedSourceError)):
         return False
     if isinstance(
@@ -823,15 +750,12 @@ def is_retryable_exception(exc: BaseException) -> bool:
     ):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
-        # SEC throttling answers 403; 408/429/5xx are transient; other 4xx aren't.
         status = exc.response.status_code
         return status in RETRYABLE_HTTP_STATUSES or status >= 500
     if _is_transient_storage_error(exc):
         return True
     if exc.__cause__ is not None and is_retryable_exception(exc.__cause__):
         return True
-    # PostgreSQL transient error classes surface through SQLAlchemy, whose
-    # driver-level cause (asyncpg) isn't classified above.
     module = type(exc).__module__
     if module.startswith("sqlalchemy"):
         text = str(exc).lower()
@@ -848,7 +772,7 @@ def _is_transient_storage_error(exc: BaseException) -> bool:
         from clickhouse_connect.driver.exceptions import DatabaseError, OperationalError
 
         if isinstance(exc, OperationalError):
-            return True  # connection refused/reset, HTTP timeouts
+            return True
         if isinstance(exc, DatabaseError):
             match = _CLICKHOUSE_CODE.search(str(exc))
             return match is not None and int(match.group(1)) in TRANSIENT_CLICKHOUSE_CODES

@@ -1,5 +1,3 @@
-"""Independent verification tests for 10-financial-statement-lines (synthetic bundles)."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -123,7 +121,6 @@ def _bundle() -> XbrlExtractionBundle:
     )
 
 
-# AC-2 fallback: bundles without role definitions (older extraction JSON) classify by URI + anchors.
 def test_ac2_classification_falls_back_to_role_uri_and_anchor_concepts() -> None:
     from sec_xbrl_warehouse.normalization.statements import StatementKind, classify_roles
 
@@ -135,7 +132,6 @@ def test_ac2_classification_falls_back_to_role_uri_and_anchor_concepts() -> None
     }
 
 
-# AC-3 boundaries: dimensional and duplicate facts never appear as face-statement values.
 def test_ac3_face_lines_use_one_non_dimensional_value() -> None:
     from sec_xbrl_warehouse.normalization.statements import StatementKind, build_statement_lines
 
@@ -148,7 +144,6 @@ def test_ac3_face_lines_use_one_non_dimensional_value() -> None:
     assert [value.fact_id for value in revenue[0].values] == ["rev"]
 
 
-# AC-3: a concept on two statements appears on both; a line with no fact keeps an empty value list.
 def test_ac3_shared_concepts_and_empty_lines() -> None:
     from sec_xbrl_warehouse.normalization.statements import StatementKind, build_statement_lines
 
@@ -160,7 +155,6 @@ def test_ac3_shared_concepts_and_empty_lines() -> None:
     assert all(line.role_uri != SEG_ROLE for line in lines)
 
 
-# AC-4: lines are stored in ClickHouse and read back in presentation order for the latest revision.
 @pytest.mark.integration
 def test_ac4_statement_lines_round_trip_through_clickhouse(clickhouse_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.clickhouse import ClickHouseWarehouse

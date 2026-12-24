@@ -1,5 +1,3 @@
-"""Independent verification tests for 13-object-store-slimming."""
-
 from __future__ import annotations
 
 import asyncio
@@ -22,7 +20,6 @@ from sec_xbrl_warehouse.ingestion.filing_downloader import FilingPackageDownload
 from sec_xbrl_warehouse.ingestion.incremental import IncrementalFilingIngestor
 
 
-# AC-3: manifests written before this change (loose members, no archive) still materialize.
 def test_ac3_legacy_loose_member_manifest_materializes(tmp_path: Path) -> None:
     store = LocalObjectStore(tmp_path / "objects", "sec-xbrl")
     data = b"<html>legacy</html>"
@@ -40,7 +37,6 @@ def test_ac3_legacy_loose_member_manifest_materializes(tmp_path: Path) -> None:
     assert downloader.materialize_package(manifest, tmp_path / "out").read_bytes() == data
 
 
-# AC-3: a legacy uncompressed extraction checkpoint is still read on resume.
 def test_ac3_legacy_json_checkpoint_resumes(tmp_path: Path) -> None:
     config = settings(tmp_path)
     store = LocalObjectStore(tmp_path / "objects", "sec-xbrl")
@@ -64,7 +60,6 @@ def test_ac3_legacy_json_checkpoint_resumes(tmp_path: Path) -> None:
     assert extractor.calls == 0
 
 
-# AC-4: a tampered package archive is rejected when materialized.
 async def test_ac4_tampered_archive_is_rejected(tmp_path: Path) -> None:
     files = {"example-20251231.htm": b"<html>inline</html>", "example-20251231.xsd": b"<schema/>"}
     store = LocalObjectStore(tmp_path / "objects", "sec-xbrl")
@@ -82,7 +77,6 @@ async def test_ac4_tampered_archive_is_rejected(tmp_path: Path) -> None:
         downloader.materialize_package(forged, tmp_path / "out")
 
 
-# AC-2: archiving is deterministic, so a re-download of identical bytes reuses the same object key.
 async def test_ac2_archive_key_is_deterministic(tmp_path: Path) -> None:
     files = {"example-20251231.htm": b"<html>inline</html>", "example-20251231.xsd": b"<schema/>"}
     first = await FilingPackageDownloader(settings(tmp_path / "a"), Http(files), LocalObjectStore(tmp_path / "o1", "b")).download_package(filing())  # type: ignore[arg-type]

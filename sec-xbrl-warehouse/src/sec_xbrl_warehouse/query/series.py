@@ -1,17 +1,3 @@
-"""Rebuild a company's standardized metric series in ClickHouse.
-
-`rebuild_metric_series` reads the company's canonical facts (latest published
-extraction revision per filing), builds the series with
-`normalization.series.build_series`, and writes the `metric_series` table:
-
-- `as_reported` points once, with `known_from = available_at`;
-- `latest` points as versions: the series is rebuilt as of each filing's
-  acceptance time and a new version row is written whenever a point changes, so
-  an as-of query reads the newest version known at its cutoff.
-
-The table is derived and fully rebuildable from `canonical_facts`.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
@@ -74,12 +60,6 @@ def load_observations(
     cik: int,
     priorities: Mapping[tuple[str, str], int] | None = None,
 ) -> list[MetricObservation]:
-    """Consolidated canonical observations for one company.
-
-    `priorities` maps `(namespace family, concept name)` to the seed priority
-    (plan 06); other concepts rank after every seeded one. A missing acceptance
-    time falls back to midnight UTC of the filing date.
-    """
     rows = warehouse.query(_OBSERVATIONS_SQL, {"cik": cik})
     observations: list[MetricObservation] = []
     for row in rows:
@@ -119,7 +99,6 @@ def series_versions(
     formulas: Mapping[str, str] | None = None,
     non_additive: Collection[str] | None = None,
 ) -> list[tuple[str, datetime, SeriesPoint]]:
-    """`(view, known_from, point)` rows for both views (see the module docstring)."""
     rows: list[tuple[str, datetime, SeriesPoint]] = [
         ("as_reported", point.available_at or EPOCH, point)
         for point in build_series(
@@ -162,12 +141,6 @@ def rebuild_metric_series(
     non_additive: Collection[str] | None = None,
     built_at: datetime | None = None,
 ) -> int:
-    """Rebuild one company's `metric_series` rows; returns the number written.
-
-    Readers always use the company's newest `built_at`, so a rebuild is
-    idempotent and atomic for them; `ReplacingMergeTree(built_at)` merges replace
-    older builds' rows, so no delete mutation is issued.
-    """
     observations = load_observations(warehouse, cik, priorities)
     build = _aware(built_at) or datetime.now(UTC)
     rows = [
@@ -236,14 +209,12 @@ def _optional_int(value: Any) -> int | None:
 
 
 def non_additive_from_metrics(metrics: Mapping[str, Any]) -> frozenset[str]:
-    """Metric codes marked `additive: false` in a `CanonicalMapper.metrics` mapping."""
     return frozenset(
         code for code, metric in metrics.items() if not getattr(metric, "additive", True)
     )
 
 
 def formulas_from_metrics(metrics: Mapping[str, Any]) -> dict[str, str]:
-    """`{code: formula}` for formula metrics in a `CanonicalMapper.metrics` mapping."""
     return {
         code: metric.formula for code, metric in metrics.items() if getattr(metric, "formula", None)
     }

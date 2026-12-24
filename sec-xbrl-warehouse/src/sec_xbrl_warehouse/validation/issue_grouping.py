@@ -1,5 +1,3 @@
-"""Collapse repeated filing-extraction diagnostics into one row per group."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -13,14 +11,6 @@ MAX_SAMPLES = 5
 def group_issues(
     issues: Iterable[ValidationIssue], *, extraction_revision: int | None = None
 ) -> tuple[ValidationIssue, ...]:
-    """Group issues sharing `(source, code, severity, source_document)`.
-
-    The first occurrence keeps its message, line, column, and details; a group
-    of more than one adds `details.occurrences` and up to five
-    `details.samples` (line, column, message, details) in input order. Fatal issues are
-    never grouped. Every returned issue is tagged with `extraction_revision`
-    when one is given. Output keeps the order of each group's first occurrence.
-    """
     groups: dict[object, list[ValidationIssue]] = {}
     for index, issue in enumerate(issues):
         key: object = (

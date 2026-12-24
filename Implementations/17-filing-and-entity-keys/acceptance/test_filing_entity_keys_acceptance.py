@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 17-filing-and-entity-keys."""
-
 from __future__ import annotations
 
 import os
@@ -30,7 +28,6 @@ def esef_filing(key: str = ESEF_KEY, entity_key: int = 10_000_000_001) -> Filing
     )
 
 
-# AC-1: SEC accessions and `<source>-<native id>` keys both resolve to a source.
 @pytest.mark.parametrize(
     ("key", "source"),
     [
@@ -46,16 +43,15 @@ def test_ac1_filing_source(key: str, source: str) -> None:
     assert filing_source(key) == source
 
 
-# AC-1: malformed keys are rejected.
 @pytest.mark.parametrize(
     "key",
     [
-        "0000320193-25-00007",  # short SEC accession
-        "ESEF-abc",  # source must be lower case
-        "esef-",  # empty native id
-        "sec-0000320193-25-000079",  # SEC filings use the bare accession
-        "esef-a/b",  # no path separators
-        "esef-" + "x" * 124,  # longer than 128 characters
+        "0000320193-25-00007",
+        "ESEF-abc",
+        "esef-",
+        "sec-0000320193-25-000079",
+        "esef-a/b",
+        "esef-" + "x" * 124,
     ],
 )
 def test_ac1_malformed_keys_are_rejected(key: str) -> None:
@@ -65,19 +61,17 @@ def test_ac1_malformed_keys_are_rejected(key: str) -> None:
         filing_source(key)
 
 
-# AC-2: FilingRef accepts a non-SEC key with an entity key from the non-SEC range,
-# and keeps SEC filings on CIKs below it.
 def test_ac2_filing_ref_key_and_entity_ranges() -> None:
     from sec_xbrl_warehouse.domain.sources import ENTITY_KEY_BASE
 
     assert ENTITY_KEY_BASE == 10_000_000_000
     assert esef_filing().accession == ESEF_KEY
     with pytest.raises(ValidationError):
-        esef_filing(entity_key=320193)  # a non-SEC filing can't use a CIK
+        esef_filing(entity_key=320193)
     with pytest.raises(ValidationError):
         FilingRef(
             accession="0000320193-25-000079",
-            cik=ENTITY_KEY_BASE + 5,  # an SEC filing can't use a non-SEC entity key
+            cik=ENTITY_KEY_BASE + 5,
             company_name="Apple Inc.",
             form="10-K",
             filed_date=date(2025, 10, 31),
@@ -85,7 +79,6 @@ def test_ac2_filing_ref_key_and_entity_ranges() -> None:
         )
 
 
-# AC-5: object keys carry the filing's source; SEC keys are unchanged.
 def test_ac5_object_keys_use_the_filing_source() -> None:
     from sec_xbrl_warehouse.ingestion.filing_downloader import filing_object_key, filing_package_key
 
@@ -109,7 +102,6 @@ def test_ac5_object_keys_use_the_filing_source() -> None:
     )
 
 
-# AC-6: the SEC downloader refuses a non-SEC filing before any request.
 async def test_ac6_sec_downloader_refuses_other_sources(tmp_path) -> None:
     from sec_xbrl_warehouse.config import Settings
     from sec_xbrl_warehouse.exceptions import UnsupportedSourceError
@@ -118,8 +110,6 @@ async def test_ac6_sec_downloader_refuses_other_sources(tmp_path) -> None:
     from sec_xbrl_warehouse.worker import is_retryable_exception
 
     class NoNetwork:
-        """Records any client method the downloader touches."""
-
         def __init__(self) -> None:
             self.calls: list[str] = []
 
@@ -139,7 +129,6 @@ async def test_ac6_sec_downloader_refuses_other_sources(tmp_path) -> None:
     assert not is_retryable_exception(raised.value)
 
 
-# AC-7: API routes accept non-SEC filing keys.
 def test_ac7_api_accepts_non_sec_filing_keys() -> None:
     from sec_xbrl_warehouse.api.app import create_app
     from sec_xbrl_warehouse.api.dependencies import get_query_service
@@ -166,7 +155,6 @@ def test_ac7_api_accepts_non_sec_filing_keys() -> None:
     client.close()
 
 
-# AC-3: entity keys are allocated once per (scheme, identifier), above every CIK.
 @integration
 async def test_ac3_entity_keys_are_stable(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository
@@ -184,7 +172,6 @@ async def test_ac3_entity_keys_are_stable(postgres_settings) -> None:
         await repo.close()
 
 
-# AC-4: the control plane stores a non-SEC filing under its full key.
 @integration
 async def test_ac4_control_plane_stores_long_filing_keys(postgres_settings) -> None:
     from sqlalchemy import text

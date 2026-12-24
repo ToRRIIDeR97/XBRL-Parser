@@ -1,5 +1,3 @@
-"""Independent verification tests for 19-esef-source."""
-
 from __future__ import annotations
 
 import io
@@ -63,7 +61,6 @@ async def first_filing(adapter):
     return (await adapter.discover(request())).filings[0]
 
 
-# AC-1: an endless `next` chain stops at the configured page cap.
 async def test_ac1_page_cap(tmp_path) -> None:
     page = {
         "data": [filing_record(f"{LEI_A}-2023-12-31-ESEF-GB-0", LEI_A, added="2024-04-10",
@@ -83,7 +80,6 @@ async def test_ac1_page_cap(tmp_path) -> None:
     assert len(fake.requests) == 3
 
 
-# AC-1: a record whose id can't form a filing key is skipped; the rest still load.
 async def test_ac1_unsafe_record_is_skipped(tmp_path) -> None:
     good = filing_record(f"{LEI_A}-2023-12-31-ESEF-GB-0", LEI_A, added="2024-04-10",
                          period_end="2023-12-31", digest="0" * 64, record_id="2")
@@ -94,7 +90,6 @@ async def test_ac1_unsafe_record_is_skipped(tmp_path) -> None:
     assert [filing.accession for filing in result.filings] == [f"esef-{LEI_A}-2023-12-31-ESEF-GB-0"]
 
 
-# AC-1: one LEI gets one entity key across filings, under the LEI scheme.
 async def test_ac1_one_key_per_lei(tmp_path) -> None:
     records = [
         filing_record(f"{LEI_A}-2023-12-31-ESEF-GB-{n}", LEI_A, added="2024-04-10",
@@ -109,7 +104,6 @@ async def test_ac1_one_key_per_lei(tmp_path) -> None:
     assert len(result.companies) == 1
 
 
-# AC-2: archive safety: traversal names, non-zip bytes, member limits.
 @pytest.mark.parametrize(
     "package",
     [
@@ -127,7 +121,6 @@ async def test_ac2_unsafe_packages_are_rejected(tmp_path, package) -> None:
         await adapter.download_package(await first_filing(adapter))
 
 
-# AC-2: a package without any inline XBRL report has no entrypoint and is rejected.
 async def test_ac2_package_without_report_is_rejected(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
 
@@ -137,7 +130,6 @@ async def test_ac2_package_without_report_is_rejected(tmp_path) -> None:
         await adapter.download_package(await first_filing(adapter))
 
 
-# AC-2: a re-download of the same bytes is idempotent (same key, one object).
 async def test_ac2_redownload_is_idempotent(tmp_path) -> None:
     package = zipped({"root/reports/report.xhtml": b"<html/>"})
     fake = single(f"{LEI_A}-2023-12-31-ESEF-GB-0", package)
@@ -149,7 +141,6 @@ async def test_ac2_redownload_is_idempotent(tmp_path) -> None:
     assert all(request.url.host == HOST for request in fake.requests)
 
 
-# AC-3: without a report date, the year comes from the latest annual duration fact.
 def test_ac3_fiscal_year_from_facts(tmp_path) -> None:
     from hashlib import sha256 as h
 

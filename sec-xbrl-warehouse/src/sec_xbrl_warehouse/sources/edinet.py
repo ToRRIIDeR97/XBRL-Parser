@@ -1,16 +1,3 @@
-"""The EDINET source adapter: Japanese securities reports from the FSA's EDINET API v2.
-
-Discovery reads the document list (`/api/v2/documents.json?type=2`) one day at a
-time and keeps periodic reports that carry XBRL; each becomes a `FilingRef` keyed
-`edinet-<docID>` with an entity key allocated from the filer's EDINET code. A
-package is the "submitted document and audit report" zip (`type=1`); its entrypoint
-is the single instance under `XBRL/PublicDoc/`.
-
-The API key (`XBRL_EDINET_API_KEY`) goes only into the outgoing request's
-`Subscription-Key` parameter. EDINET answers errors with HTTP 200 and a JSON body,
-so every response is checked for its status before use.
-"""
-
 from __future__ import annotations
 
 import json
@@ -58,12 +45,9 @@ logger = get_logger(__name__)
 EDINET_SOURCE = "edinet"
 EDINET_HOST = "api.edinet-fsa.go.jp"
 EDINET_API = f"https://{EDINET_HOST}/api/v2"
-# The entity identifier scheme EDINET instances use with the EDINET code.
 EDINET_SCHEME = "http://disclosure.edinet-fsa.go.jp"
 EDINET_KEY_PARAM = "Subscription-Key"
 
-# api.edinet-fsa.go.jp only; at most 1 request/s, one at a time. `edinet_policy`
-# adds the warehouse user agent.
 EDINET_POLICY = SourcePolicy(
     code=EDINET_SOURCE,
     allowed_hosts=frozenset({EDINET_HOST}),
@@ -73,14 +57,8 @@ EDINET_POLICY = SourcePolicy(
     secret_params=frozenset({EDINET_KEY_PARAM}),
 )
 
-# Scheme-less taxonomy prefixes EDINET filings import: the FSA's EDINET taxonomy
-# (jpdei, jpcrp, jppfs, jpigp, ...). No pinned package covers it yet, so with
-# `edinet` enabled `taxonomy status` reports it `uncovered` (fail closed). Must match
-# `source_required_prefixes.edinet` in `config/taxonomy_packages.yml`.
 EDINET_TAXONOMY_PREFIXES: tuple[str, ...] = ("disclosure.edinet-fsa.go.jp/taxonomy/",)
 
-# Document type codes (EDINET API specification v2, 4-1): 120 annual securities
-# report, 130 its amendment, 140/150 quarterly, 160/170 semi-annual.
 AMENDMENT_TYPES = frozenset({"130", "150", "170"})
 ANNUAL_TYPES = frozenset({"120", "130"})
 
@@ -92,19 +70,16 @@ _JPDEI_NAMESPACE = re.compile(
 _FISCAL_YEAR_END = "CurrentFiscalYearEndDateDEI"
 _PERIOD_TYPE = "TypeOfCurrentPeriodDEI"
 _PERIODS = {"FY": "FY", "HY": "H1", "Q1": "Q1", "Q2": "Q2", "Q3": "Q3"}
-# EDINET publishes no fixed window for its 429 answer; try again after this delay.
 _RATE_LIMIT_DELAY = timedelta(minutes=15)
 
 
 def edinet_policy(settings: Settings) -> SourcePolicy:
-    """`EDINET_POLICY` with the warehouse user agent."""
     return replace(
         EDINET_POLICY, headers={**EDINET_POLICY.headers, "User-Agent": settings.sec_user_agent}
     )
 
 
 def normalize_edinet_code(value: object) -> str | None:
-    """An EDINET code (`E02144`) trimmed and upper-cased; None if it isn't one."""
     if not isinstance(value, str):
         return None
     code = value.strip().upper()
@@ -112,12 +87,6 @@ def normalize_edinet_code(value: object) -> str | None:
 
 
 class EdinetSourceAdapter:
-    """Discovery, package download, and fiscal focus for EDINET.
-
-    `http` is the source's `SourceHttpClient` (None on parse-only workers, which only
-    use `fiscal_focus`); `entity_keys` allocates entity keys (the control repository).
-    """
-
     code = EDINET_SOURCE
     taxonomy_prefixes = EDINET_TAXONOMY_PREFIXES
 
@@ -133,16 +102,7 @@ class EdinetSourceAdapter:
         self.object_store = object_store
         self.entity_keys = entity_keys
 
-    # Discovery -------------------------------------------------------------------
-
     async def discover(self, request: DiscoveryRequest) -> DiscoveryResult:
-        """Periodic reports with XBRL listed on each day of `[filed_from, filed_to]`.
-
-        Both bounds are required and the window may span at most `edinet_max_days`
-        days. One list request per day, oldest first. Kept: `xbrlFlag` 1, not
-        withdrawn, disclosed, a document type in `request.forms` (or the configured
-        `edinet_doc_types`), and the requested EDINET code when one is given.
-        """
         key = required_key(self.settings.edinet_api_key, "EDINET", "XBRL_EDINET_API_KEY")
         if request.filed_from is None or request.filed_to is None:
             raise ValueError("EDINET discovery needs filed_from and filed_to")
@@ -228,15 +188,7 @@ class EdinetSourceAdapter:
         except ValueError as exc:
             raise _Skip(f"invalid filing reference: {exc}") from None
 
-    # Package download ------------------------------------------------------------
-
     async def download_package(self, filing: FilingRef) -> FilingPackageManifest:
-        """Download the `type=1` zip, validate it, and store it once.
-
-        A JSON (error) body instead of a zip is a `SourceAccessError` (a 429 answer is
-        `SourceRateLimited`) and nothing is stored. The entrypoint is the single
-        `XBRL/PublicDoc/*.xbrl` instance; the audit report's instance is a plain member.
-        """
         key = required_key(self.settings.edinet_api_key, "EDINET", "XBRL_EDINET_API_KEY")
         if filing_source(filing.accession) != EDINET_SOURCE:
             raise UnsupportedSourceError(
@@ -270,17 +222,9 @@ class EdinetSourceAdapter:
                 entrypoint=_public_instance,
             )
 
-    # Fiscal focus ----------------------------------------------------------------
-
     def fiscal_focus(
         self, bundle: XbrlExtractionBundle
     ) -> tuple[XbrlExtractionBundle, Sequence[ValidationIssue]]:
-        """Fiscal fields from the jpdei cover facts, with a document-type fallback.
-
-        `CurrentFiscalYearEndDateDEI` gives the year and `TypeOfCurrentPeriodDEI` the
-        period (`FY`, `Q1`-`Q3`, `HY` as `H1`). Without them an annual report (120,
-        130) is `FY` of its period-end year; other filings keep their values.
-        """
         filing = bundle.filing
         issues: list[ValidationIssue] = []
         year_end = _single(bundle.facts, _FISCAL_YEAR_END, filing, issues)
@@ -316,15 +260,12 @@ class EdinetSourceAdapter:
 
 
 class _Skip(Exception):
-    """An EDINET list record that can't become a safe `FilingRef`."""
+    pass
 
 
 def _wanted(record: dict[str, Any], forms: frozenset[str], entity: str | None) -> bool:
-    """XBRL periodic reports that are neither withdrawn nor hidden, in the request."""
     if str(record.get("xbrlFlag")) != "1" or str(record.get("withdrawalStatus")) != "0":
         return False
-    # "1"/"2": the FSA hid the document (it can't be fetched); "1" on docInfoEditStatus
-    # is a later notice that the FSA corrected an earlier document's metadata.
     if str(record.get("disclosureStatus", "0")) in {"1", "2"}:
         return False
     if str(record.get("docInfoEditStatus", "0")) == "1":
@@ -335,7 +276,6 @@ def _wanted(record: dict[str, Any], forms: frozenset[str], entity: str | None) -
 
 
 def _check_status(page: dict[str, Any], what: str) -> None:
-    """Raise for an EDINET error body (`metadata.status` or a top-level `StatusCode`)."""
     status, message = _status(page)
     if status == "200":
         return
@@ -363,7 +303,6 @@ def _raise_status(status: str, message: str, what: str) -> None:
 
 
 def _raise_body_error(body: bytes, accession: str) -> None:
-    """A download that returned a JSON error (or anything else) instead of a zip."""
     try:
         page = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -379,7 +318,6 @@ def _raise_body_error(body: bytes, accession: str) -> None:
 
 
 def _public_instance(names: Sequence[str]) -> str:
-    """The single `XBRL/PublicDoc/*.xbrl` instance (the audit report's is under AuditDoc)."""
     candidates = [
         name
         for name in names
@@ -390,7 +328,6 @@ def _public_instance(names: Sequence[str]) -> str:
 
 
 def _date(value: object) -> date | None:
-    """`YYYY-MM-DD` from a date or `YYYY-MM-DD hh:mm` string; None when absent."""
     if value is None or value == "":
         return None
     if not isinstance(value, str):
@@ -401,7 +338,6 @@ def _date(value: object) -> date | None:
 def _single(
     facts: Sequence[XbrlFact], name: str, filing: FilingRef, issues: list[ValidationIssue]
 ) -> str | None:
-    """The one non-dimensional jpdei value of `name`; None if absent or conflicting."""
     values = {
         _lexical(fact)
         for fact in facts

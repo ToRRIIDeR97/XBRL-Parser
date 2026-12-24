@@ -1,5 +1,3 @@
-"""A fake second regulator ("demo") used by the 18-source-adapters acceptance tests."""
-
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
@@ -33,8 +31,6 @@ def sec_filing() -> FilingRef:
 
 
 class DemoAdapter:
-    """Implements the plan's SourceAdapter contract with canned results."""
-
     code = "demo"
     taxonomy_prefixes = ("xbrl.demo.invalid/taxonomy/2024/",)
 

@@ -24,12 +24,6 @@ def normalize_period(
     end: date | None = None,
     instant: date | None = None,
 ) -> NormalizedPeriod:
-    """Validate a raw XBRL period and add non-destructive query hints.
-
-    Calendar-day classifications are only hints. Fiscal calendars, 52/53-week
-    years, transition reports, and stub periods make exact labels filing-specific.
-    The source dates remain authoritative.
-    """
     if kind is PeriodKind.INSTANT:
         if instant is None or start is not None or end is not None:
             raise ValueError("Instant period requires only `instant`")
@@ -54,7 +48,6 @@ def normalize_period(
 
 
 def infer_quarter_count(duration_days: int) -> int | None:
-    """Return a loose quarter-count hint using SEC-style duration bands."""
     if 70 <= duration_days <= 110:
         return 1
     if 150 <= duration_days <= 210:

@@ -46,8 +46,6 @@ def test_simple_fixture_extracts_core_entities(bundle) -> None:
 def test_fact_carries_value_and_identity(bundle) -> None:
     fact = next(fact for fact in bundle.facts if fact.concept_name == "Revenue")
     assert fact.concept_qname == "ex:Revenue"
-    # Regression: the version comes from the concept namespace, not from the
-    # XML Schema namespace of its declaration (which gave "2001").
     assert fact.taxonomy_version == "2026"
     assert fact.concept_name == "Revenue"
     assert fact.value_kind is FactValueKind.NUMERIC
@@ -149,10 +147,10 @@ def test_warm_child_is_reused_and_matches_a_fresh_process(tmp_path) -> None:
         pid = warm._idle[0].process.pid
         checkpoint = tmp_path / "extraction.json.zst"
         second = warm.extract(FIXTURE, filing, checkpoint_path=checkpoint)
-        assert warm._idle[0].process.pid == pid  # the same child ran both
-        assert checkpoint.read_bytes()[:4] == b"\x28\xb5\x2f\xfd"  # kept, zstd
+        assert warm._idle[0].process.pid == pid
+        assert checkpoint.read_bytes()[:4] == b"\x28\xb5\x2f\xfd"
         baseline = fresh.extract(FIXTURE, filing)
-        assert not fresh._idle  # max_tasks=1: a new process per filing
+        assert not fresh._idle
         assert comparable(first) == comparable(second) == comparable(baseline)
     finally:
         warm.close()

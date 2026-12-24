@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 21-file-inbox-india."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -26,7 +24,6 @@ def request(**values):
     return DiscoveryRequest(**{"filed_from": None, "filed_to": None, "entity": None, "forms": (), **values})
 
 
-# AC-1: the NSE inbox index becomes filings with ISIN entity keys and the row's fiscal fields.
 async def test_ac1_index_rows_become_filings(tmp_path) -> None:
     from sec_xbrl_warehouse.sources.inbox import NSE_PROFILE
 
@@ -53,7 +50,6 @@ async def test_ac1_index_rows_become_filings(tmp_path) -> None:
     assert {c.name for c in result.companies} == {"Reliance Industries Limited", "Tata Consultancy Services"}
 
 
-# AC-2: a single instance file is archived as a one-member package and becomes the entrypoint.
 async def test_ac2_single_file_package(tmp_path) -> None:
     from sec_xbrl_warehouse.ingestion.filing_downloader import filing_package_key
 
@@ -66,10 +62,9 @@ async def test_ac2_single_file_package(tmp_path) -> None:
     assert [m.name for m in manifest.members if m.is_xbrl_entrypoint] == ["reliance-q4.xml"]
     assert manifest.package_object_key == filing_package_key(filing, manifest.package_checksum_sha256)
     assert store.exists(manifest.package_object_key)
-    assert (tmp_path / "inbox" / "nse" / "reliance-q4.xml").read_bytes() == data  # inbox untouched
+    assert (tmp_path / "inbox" / "nse" / "reliance-q4.xml").read_bytes() == data
 
 
-# AC-2: a zip with one instance keeps its members; the instance is the entrypoint.
 async def test_ac2_zip_package(tmp_path) -> None:
     package = zipped({"filing/instance.xbrl": instance(), "filing/schema.xsd": b"<schema/>"})
     write_inbox(tmp_path / "inbox", "mca", [row("U12345MH2000PLC123456-2024", "aoc4.zip", entity_id="U12345MH2000PLC123456")],
@@ -80,7 +75,6 @@ async def test_ac2_zip_package(tmp_path) -> None:
     assert {m.name for m in manifest.members} == {"filing/instance.xbrl", "filing/schema.xsd"}
 
 
-# AC-3: files outside the inbox and digest mismatches are refused.
 @pytest.mark.parametrize(
     ("file", "sha"),
     [("../outside.xml", ""), ("/etc/hosts", ""), ("reliance-q4.xml", "0" * 64)],
@@ -98,7 +92,6 @@ async def test_ac3_unsafe_or_mismatched_files_are_refused(tmp_path, file, sha) -
     assert not list(store.list_objects("bronze/"))
 
 
-# AC-4: the inbox source makes no network requests at all.
 def test_ac4_no_network_policy() -> None:
     from sec_xbrl_warehouse.sources.inbox import MCA_PROFILE, NSE_PROFILE
 
@@ -107,7 +100,6 @@ def test_ac4_no_network_policy() -> None:
     assert MCA_PROFILE.entity_scheme == "https://www.mca.gov.in/cin"
 
 
-# AC-5: `inbox check` reports index problems without enqueuing anything.
 def test_ac5_inbox_check_cli(tmp_path, monkeypatch) -> None:
     from typer.testing import CliRunner
 

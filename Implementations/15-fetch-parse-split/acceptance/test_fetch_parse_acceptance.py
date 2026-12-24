@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 15-fetch-parse-split."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +10,6 @@ from sec_xbrl_warehouse.ingestion.incremental import IncrementalFilingIngestor
 from sec_xbrl_warehouse.worker import Worker, build_handlers
 
 
-# AC-1
 def test_ac1_fetch_job_stores_package_and_enqueues_parse() -> None:
     class _Ingestor:
         async def fetch(self, filing, *, job_id=None):
@@ -29,7 +26,6 @@ def test_ac1_fetch_job_stores_package_and_enqueues_parse() -> None:
     assert parse["idempotency_key"] == f"parse:{filing().accession}:3"
 
 
-# AC-2
 def test_ac2_parse_uses_the_stored_package_and_never_downloads() -> None:
     control = Control()
     control.packages[filing().accession] = manifest()
@@ -43,7 +39,6 @@ def test_ac2_parse_uses_the_stored_package_and_never_downloads() -> None:
     assert extractor.calls == 1
 
 
-# AC-3
 def test_ac3_worker_runs_up_to_concurrency_jobs_at_once() -> None:
     class _Control:
         def __init__(self) -> None:

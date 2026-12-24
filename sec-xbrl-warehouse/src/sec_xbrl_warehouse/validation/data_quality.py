@@ -62,13 +62,6 @@ def require_quality(results: list[QualityCheckResult] | tuple[QualityCheckResult
 
 
 class ArtifactReconciler:
-    """Build all source/silver/gold checks for one bulk artifact.
-
-    The reconciler is wired to a `Warehouse` for gold counts, and to the source
-    row counts provided by the loader. Results are returned as deterministic
-    `QualityCheckResult` rows and can be persisted as JSON.
-    """
-
     def __init__(self, warehouse: Warehouse) -> None:
         self.warehouse = warehouse
 
@@ -83,7 +76,6 @@ class ArtifactReconciler:
         *,
         report_path: Path | None = None,
     ) -> tuple[QualityCheckResult, ...]:
-        """Run the complete artifact reconciliation suite and persist its report."""
         results: list[QualityCheckResult] = []
         sources = source_counts or {}
         for table, expected in sources.items():
@@ -160,7 +152,6 @@ def _uniqueness_checks(
 def _reference_checks(
     table_name: str, artifact_id: str, warehouse: Warehouse
 ) -> list[QualityCheckResult]:
-    """Check ADSH orphans against SUB and concept orphans against TAG."""
     results: list[QualityCheckResult] = []
     fact_tables = {
         "sec_numeric_facts",

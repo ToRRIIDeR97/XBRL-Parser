@@ -19,8 +19,6 @@ from sec_xbrl_warehouse.infrastructure.storage.object_store import create_object
 
 
 class _FakeDriveServer:
-    """In-memory Google Drive API v3 server for httpx.MockTransport."""
-
     def __init__(self, root_id: str = "root_folder_123") -> None:
         self.root_id = root_id
         self.files: dict[str, dict[str, Any]] = {}
@@ -174,7 +172,6 @@ def test_gdrive_round_trip_immutability_list_and_delete(tmp_path: Path) -> None:
     assert store.bucket == "gdrive:root_folder_123"
     assert not store.exists("silver/xbrl/facts/a.parquet")
 
-    # Deep object key (>124 bytes) works cleanly via hashed appProperties + description.
     long_key = (
         "silver/xbrl/statement_lines/filed_year=2026/accession=0000320193-26-000079/"
         "revision=3/part-000000-sha256=" + "a" * 64 + ".parquet"
@@ -190,7 +187,6 @@ def test_gdrive_round_trip_immutability_list_and_delete(tmp_path: Path) -> None:
     assert restored.checksum_sha256 == first.checksum_sha256
     assert dest.read_bytes() == b"parquet-bytes"
 
-    # Bounded download preserves existing destination file on byte-limit violation.
     dest.write_bytes(b"keep-me")
     with pytest.raises(ArtifactIntegrityError, match="byte limit"):
         store.get_file(long_key, dest, max_bytes=4)

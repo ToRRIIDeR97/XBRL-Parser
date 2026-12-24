@@ -15,12 +15,6 @@ from sec_xbrl_warehouse.infrastructure.storage.hashing import sha256_file
 
 
 class ParquetBatchWriter:
-    """Write Arrow batches to immutable Parquet objects.
-
-    One object is produced per incoming batch. This is simple and restartable;
-    production compaction can be a separate job after source reconciliation.
-    """
-
     def __init__(self, settings: Settings, object_store: ObjectStore) -> None:
         self.settings = settings
         self.object_store = object_store
@@ -73,7 +67,6 @@ class ParquetBatchWriter:
 def verify_checkpoint_objects(
     checkpoint: dict[str, Any], object_store: ObjectStore, settings: Settings
 ) -> None:
-    """Read retained Parquet bytes and verify identity and total rows before reuse."""
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
 
     records = checkpoint.get("object_records")

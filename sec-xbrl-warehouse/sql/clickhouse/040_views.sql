@@ -13,7 +13,6 @@ LIMIT 1 BY adsh, tag, version, ddate, qtrs, dimh, iprx;
 CREATE OR REPLACE VIEW {{database}}.v_xbrl_facts_latest AS
 SELECT * EXCEPT (raw_value_scale) REPLACE (
     lower(hex(fact_id)) AS fact_id,
-    -- Tuple facts have no context: their blank hash is stored as zero bytes.
     if(context_hash = unhex(repeat('00', 32)), '', lower(hex(context_hash))) AS context_hash,
     lower(hex(dimension_hash)) AS dimension_hash,
     lower(hex(duplicate_set_hash)) AS duplicate_set_hash,
@@ -63,7 +62,6 @@ FROM {{database}}.xbrl_segment_facts FINAL
 WHERE (accession, extraction_revision) IN
     (SELECT accession, max(extraction_revision) FROM {{database}}.xbrl_extractions GROUP BY accession);
 
--- Footnote and policy text blocks as filed (HTML is not interpreted).
 CREATE OR REPLACE VIEW {{database}}.v_text_blocks_latest AS
 SELECT
     accession,
@@ -89,9 +87,6 @@ SELECT
 FROM {{database}}.v_xbrl_facts_latest
 WHERE endsWith(concept_name, 'TextBlock');
 
--- Per filing: its extension concepts plus the standard taxonomy concepts its facts use.
--- A standard concept's labels are the filing's own (xbrl_concept_labels) when it labels
--- the concept itself, else the taxonomy-owned labels.
 CREATE OR REPLACE VIEW {{database}}.v_filing_concepts_latest AS
 SELECT
     accession, concept_namespace, concept_name, concept_qname, taxonomy_version,
@@ -113,7 +108,6 @@ FROM (
     FROM {{database}}.v_xbrl_facts_latest
 ) AS used
 INNER JOIN (
-    -- The namespace URI names the taxonomy year; one row per concept.
     SELECT *
     FROM {{database}}.taxonomy_concepts FINAL
     ORDER BY ifNull(taxonomy_version, '') DESC

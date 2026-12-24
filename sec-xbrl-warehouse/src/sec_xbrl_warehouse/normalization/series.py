@@ -1,19 +1,3 @@
-"""Standardized metric series with point-in-time views.
-
-Pure functions that turn canonical observations (one per reported value) into
-discrete quarters, fiscal years, trailing twelve months, and instants:
-
-- Observations are selected per `(metric, period)` *before* any derivation:
-  consolidated only (`dimensions_json == "[]"`), lowest `priority` within a filing,
-  then the newest (`latest`) or oldest (`as_reported`) filing; `as_of` drops
-  observations accepted after the cutoff first.
-- Quarters are reported 3-month values, or differences of consecutive
-  year-to-date values that share a `period_start`; Q4 = year - nine months, or,
-  only when no nine-month value exists, year - (Q1 + Q2 + Q3) of contiguous quarters.
-- TTM is the sum of four contiguous discrete quarters.
-- A derived point needs every input; nothing is guessed from calendars.
-"""
-
 from __future__ import annotations
 
 import re
@@ -36,18 +20,14 @@ Derivation = Literal[
     "formula",
 ]
 
-# Inclusive duration lengths in days (end - start), wide enough for 52/53-week years.
 QUARTER_DAYS = range(80, 101)
 SIX_MONTH_DAYS = range(170, 191)
 NINE_MONTH_DAYS = range(260, 286)
 YEAR_DAYS = range(350, 381)
 
-# Formula metrics from config/canonical_metrics.yml; callers may pass their own.
 DEFAULT_FORMULAS: Mapping[str, str] = {
     "free_cash_flow": "operating_cash_flow - capital_expenditures",
 }
-# Non-additive metrics from config/canonical_metrics.yml (`additive: false`):
-# averages, per-share values, and share counts are never differenced or summed.
 DEFAULT_NON_ADDITIVE: frozenset[str] = frozenset(
     {"basic_eps", "diluted_eps", "basic_shares", "diluted_shares", "shares_outstanding"}
 )
@@ -92,8 +72,6 @@ class SeriesPoint:
 
 @dataclass(frozen=True, slots=True)
 class _Value:
-    """A selected value for one period, with the inputs it came from."""
-
     start: date | None
     end: date
     value: Decimal
@@ -113,11 +91,6 @@ def build_series(
     formulas: Mapping[str, str] | None = None,
     non_additive: Collection[str] | None = None,
 ) -> list[SeriesPoint]:
-    """Build discrete quarter, annual, TTM, and instant points for every metric.
-
-    Metrics in `non_additive` (default `DEFAULT_NON_ADDITIVE`) keep only reported
-    quarters, years, and instants: no year-to-date differences, Q4 = FY - 9M, or TTM.
-    """
     excluded = frozenset(non_additive if non_additive is not None else DEFAULT_NON_ADDITIVE)
     if view not in ("latest", "as_reported"):
         raise ValueError(f"Unknown series view: {view}")
@@ -149,13 +122,10 @@ def build_series(
     )
 
 
-# --- selection --------------------------------------------------------------
-
 
 def _select(
     items: Sequence[MetricObservation], view: View
 ) -> dict[tuple[date | None, date], MetricObservation]:
-    """One observation per period: best priority within a filing, then by filing time."""
     best_in_filing: dict[tuple[tuple[date | None, date], str], MetricObservation] = {}
     for item in items:
         period = _period_key(item)
@@ -191,8 +161,6 @@ def _period_key(item: MetricObservation) -> tuple[date | None, date] | None:
     return None
 
 
-# --- derivation -------------------------------------------------------------
-
 
 def _metric_points(
     metric: str,
@@ -223,7 +191,6 @@ def _metric_points(
             points.append(_point(cik, metric, "quarter", quarter, labels, quarter_from_label=True))
         return points
 
-    # Year-to-date differences: consecutive cumulative values sharing a start date.
     by_start: dict[date, list[_Value]] = defaultdict(list)
     for (start, _), value in durations.items():
         by_start[start].append(value)
@@ -270,11 +237,6 @@ def _metric_points(
 def _annual_minus_quarters(
     durations: Mapping[tuple[date, date], _Value], quarters: dict[date, _Value]
 ) -> None:
-    """Fallback Q4 = FY - (Q1 + Q2 + Q3) when the filer reports no nine-month value.
-
-    Q1 starts on the fiscal year's start, Q1-Q3 are contiguous discrete quarters, Q4
-    starts the day after Q3 ends, and every input shares one unit.
-    """
     by_start = {quarter.start: quarter for quarter in quarters.values()}
     for (start, end), annual in durations.items():
         if (end - start).days not in YEAR_DAYS or end in quarters:
@@ -306,7 +268,6 @@ def _annual_minus_quarters(
 
 
 def _ytd_step(start: date, previous_end: date, current_end: date) -> Derivation | None:
-    """Which derivation a consecutive pair of cumulative periods allows, if any."""
     previous = (previous_end - start).days
     current = (current_end - start).days
     if previous in QUARTER_DAYS and current in SIX_MONTH_DAYS:
@@ -328,7 +289,6 @@ def _contiguous(window: Sequence[_Value]) -> bool:
 def _formula_points(
     points: Sequence[SeriesPoint], formulas: Mapping[str, str]
 ) -> list[SeriesPoint]:
-    """Per-period formula values where every operand has a point with the same period."""
     index: dict[tuple[str, PeriodType, date | None, date], SeriesPoint] = {
         (point.metric, point.period_type, point.period_start, point.period_end): point
         for point in points
@@ -374,8 +334,6 @@ def _formula_points(
             )
     return derived
 
-
-# --- helpers ----------------------------------------------------------------
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _TOKEN = re.compile(r"\s*(?:([A-Za-z_][A-Za-z0-9_]*)|(\d+(?:\.\d+)?)|(.))")
@@ -423,7 +381,6 @@ def _point(
 
 
 def _fiscal_labels(items: Iterable[MetricObservation]) -> dict[date, tuple[int | None, str | None]]:
-    """Fiscal year/period of the filing whose period end is each date (latest filing wins)."""
     labels: dict[date, tuple[tuple[datetime, str], int | None, str | None]] = {}
     for item in items:
         if item.filing_period_end is None or (
@@ -449,7 +406,6 @@ def _quarter(fiscal_period: str | None) -> int | None:
 
 
 def _known_by(item: MetricObservation, cutoff: datetime | None) -> bool:
-    """With a cutoff, only observations accepted at or before it (unknown times are dropped)."""
     if cutoff is None:
         return True
     accepted = _accepted(item)
@@ -485,7 +441,6 @@ def _tokenize(expression: str) -> list[str]:
 
 
 def _evaluate(tokens: Sequence[str], values: Mapping[str, Decimal]) -> Decimal | None:
-    """Evaluate `+ - * / ( )` over metric values with standard precedence."""
     position = 0
 
     def peek() -> str | None:
@@ -500,7 +455,7 @@ def _evaluate(tokens: Sequence[str], values: Mapping[str, Decimal]) -> Decimal |
         token = take()
         if token == "(":
             result = expression()
-            take()  # ")"
+            take()
             return result
         if token == "-":
             operand = factor()

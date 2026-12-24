@@ -160,7 +160,7 @@ class _FakeWarehouse:
     def query(self, sql, parameters=None) -> list[dict]:
         self.queries.append(sql)
         if "sec_numeric_facts" in sql:
-            return []  # no bulk representation yet
+            return []
         return []
 
 
@@ -192,7 +192,6 @@ def test_ingest_runs_pipeline(tmp_path: Path) -> None:
     assert result["extraction_revision"] == 2
     assert result["entity_counts"]["facts"] == 1
     assert control.upserts[0].accession == "0000000001-26-000001"
-    # the non-empty context and fact tables, plus the one-row cover page, emit batches
     assert writer.calls == 3
     assert warehouse.bundles[0].filing.accession == "0000000001-26-000001"
 
@@ -213,7 +212,6 @@ def test_reconcile_reports_bulk_absence() -> None:
     reconciliation = result["reconciliation"]
     assert reconciliation["available"] is False
     for sql in warehouse.queries[:2]:
-        # The filing filter runs before the latest-row LIMIT BY, not after it.
         assert sql.index("WHERE adsh = %(accession)s") < sql.index("LIMIT 1 BY")
         assert "FROM sec_dimensions FINAL" in sql
 
@@ -274,7 +272,6 @@ def test_extraction_checkpoint_streams_and_round_trips(tmp_path, monkeypatch):
 
 
 def test_extraction_json_bytes_match_the_field_by_field_encoding(tmp_path):
-    """Records are serialized whole now; saved checkpoints must keep their bytes."""
     from pydantic import BaseModel
     from pydantic_core import to_json
 
@@ -386,7 +383,6 @@ def test_busy_egress_lock_records_no_diagnostics() -> None:
     for _ in range(3):
         with pytest.raises(SecEgressBusyError):
             asyncio.run(ingestor.ingest(_filing()))
-    # The validation stage runs after extraction, so a busy lock records nothing.
     assert not hasattr(control, "issues")
 
 
@@ -428,7 +424,7 @@ def test_shared_standard_concepts_are_stored_once_across_filings(tmp_path):
             "metadata": first.metadata.model_copy(
                 update={"extracted_at": datetime(2030, 1, 1, tzinfo=UTC)}
             ),
-            "concepts": tuple(reversed(first.concepts)),  # order must not matter
+            "concepts": tuple(reversed(first.concepts)),
         }
     )
     settings = Settings(env="test", data_dir=tmp_path / "data", temp_dir=tmp_path / "tmp")
@@ -447,7 +443,7 @@ def test_shared_standard_concepts_are_stored_once_across_filings(tmp_path):
                 )
             ]
         )
-    assert keys[0] == keys[1]  # one stored object for both filings
+    assert keys[0] == keys[1]
 
 
 def test_ingestor_routes_packages_and_fiscal_focus_through_the_source_registry() -> None:

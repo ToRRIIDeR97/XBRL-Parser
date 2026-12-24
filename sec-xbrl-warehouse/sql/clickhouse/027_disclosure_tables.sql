@@ -1,8 +1,3 @@
--- Cover pages and segment/product/geographic breakdowns (derived from the extraction's
--- dei and dimensional facts by normalization/disclosures.py; rebuildable from silver).
-
--- One row per filing and revision: the registrant's own non-dimensional dei facts.
--- The security_* arrays list each security reported on the class-of-stock axis.
 CREATE TABLE IF NOT EXISTS {{database}}.xbrl_cover_pages
 (
     accession String,
@@ -32,9 +27,6 @@ ENGINE = ReplacingMergeTree(extraction_revision)
 ORDER BY (accession, extraction_revision)
 SETTINGS index_granularity = 8192, default_compression_codec = 'ZSTD(3)';
 
--- One row per numeric fact whose dimensions are all on breakdown axes. `axis` and
--- `member_label` describe the first member (segment, product, geography,
--- consolidation); the member_* arrays list every member in that order.
 CREATE TABLE IF NOT EXISTS {{database}}.xbrl_segment_facts
 (
     accession String,

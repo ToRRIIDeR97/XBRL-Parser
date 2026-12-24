@@ -1,5 +1,3 @@
-"""Independent verification tests for 18-source-adapters."""
-
 from __future__ import annotations
 
 import os
@@ -61,7 +59,6 @@ class CountingLock:
         return None
 
 
-# AC-1: duplicate or malformed adapter codes are rejected at construction.
 def test_ac1_registry_rejects_bad_codes() -> None:
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
 
@@ -73,7 +70,6 @@ def test_ac1_registry_rejects_bad_codes() -> None:
         SourceRegistry([bad])
 
 
-# AC-1: fiscal fields are derived by the filing's own source.
 def test_ac1_fiscal_focus_dispatches_by_filing() -> None:
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
 
@@ -92,7 +88,6 @@ def test_ac1_fiscal_focus_dispatches_by_filing() -> None:
     assert calls == [DEMO_KEY] and issues == []
 
 
-# AC-2: the egress lock is taken once, on the first allowed request only.
 async def test_ac2_lock_taken_once_and_not_for_refused_urls() -> None:
     from sec_xbrl_warehouse.exceptions import SourceAccessError
     from sec_xbrl_warehouse.infrastructure.http.source_client import SourceHttpClient
@@ -110,7 +105,6 @@ async def test_ac2_lock_taken_once_and_not_for_refused_urls() -> None:
     assert lock.acquired == 1
 
 
-# AC-2: a redirect to another host is refused, not followed.
 async def test_ac2_redirect_off_policy_is_refused() -> None:
     from sec_xbrl_warehouse.exceptions import SourceAccessError
     from sec_xbrl_warehouse.infrastructure.http.source_client import SourceHttpClient
@@ -129,7 +123,6 @@ async def test_ac2_redirect_off_policy_is_refused() -> None:
     assert hosts == ["api.demo.invalid"]
 
 
-# AC-2: the policy's request rate holds.
 async def test_ac2_policy_rate_limit() -> None:
     from sec_xbrl_warehouse.infrastructure.http.source_client import SourceHttpClient
 
@@ -146,7 +139,6 @@ async def test_ac2_policy_rate_limit() -> None:
     assert elapsed >= 1.5, elapsed
 
 
-# AC-4: a discovery job without `source` keeps the SEC path; companies are stored.
 async def test_ac4_default_source_is_sec_and_companies_are_stored() -> None:
     from sec_xbrl_warehouse.sources.base import DiscoveryResult
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
@@ -177,7 +169,6 @@ async def test_ac4_default_source_is_sec_and_companies_are_stored() -> None:
     assert [item.cik for item in control.companies] == [320193]
 
 
-# AC-4: a source's discovery returning filings of another source is rejected.
 async def test_ac4_adapter_cannot_enqueue_foreign_keys() -> None:
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
     from sec_xbrl_warehouse.worker import build_handlers
@@ -199,7 +190,6 @@ async def test_ac4_adapter_cannot_enqueue_foreign_keys() -> None:
         )
 
 
-# AC-6: an enabled source with no prefixes, and a listed source that isn't enabled.
 def test_ac6_prefix_edges(tmp_path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import required_prefixes
 
@@ -216,7 +206,6 @@ def test_ac6_prefix_edges(tmp_path) -> None:
     )
 
 
-# AC-3: the SEC lock still raises the SEC-specific error; a released lock can be retaken.
 @integration
 async def test_ac3_sec_error_type_and_release(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.http.egress_lock import (

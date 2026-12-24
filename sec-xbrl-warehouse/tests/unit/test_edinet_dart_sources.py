@@ -1,5 +1,3 @@
-"""EDINET and DART adapters: discovery, packages, fiscal focus, secrets, policies, wiring."""
-
 from __future__ import annotations
 
 import asyncio
@@ -91,8 +89,6 @@ def _request(**values) -> DiscoveryRequest:
     return DiscoveryRequest(**values)
 
 
-# EDINET fakes -------------------------------------------------------------------
-
 
 def _doc(doc_id: str, **values) -> dict:
     record = {
@@ -174,8 +170,6 @@ def _edinet_filing(doc_id: str = "S100TR7I", form: str = "120") -> FilingRef:
         archive_directory_url=f"https://api.edinet-fsa.go.jp/api/v2/documents/{doc_id}",
     )
 
-
-# EDINET discovery ----------------------------------------------------------------
 
 
 def test_edinet_missing_key_refuses_before_any_request(tmp_path) -> None:
@@ -292,8 +286,6 @@ def test_edinet_error_shapes(tmp_path) -> None:
         _run(adapter.discover(window))
 
 
-# EDINET packages -------------------------------------------------------------------
-
 
 def test_edinet_json_body_is_an_access_error_and_stores_nothing(tmp_path) -> None:
     fake = _Edinet(
@@ -353,8 +345,6 @@ def test_edinet_refuses_other_sources(tmp_path) -> None:
     with pytest.raises(UnsupportedSourceError):
         _run(adapter.download_package(_dart_filing()))
 
-
-# DART fakes ------------------------------------------------------------------------
 
 
 def _item(rcept_no: str, report: str, **values) -> dict:
@@ -433,8 +423,6 @@ def _dart_filing(rcept_no: str = "20240312000736", form: str = "11011") -> Filin
 WINDOW = {"filed_from": date(2024, 1, 1), "filed_to": date(2024, 3, 31)}
 
 
-# DART discovery --------------------------------------------------------------------
-
 
 def test_report_names_map_to_report_codes() -> None:
     assert report_code("사업보고서 (2023.12)") == ("11011", date(2023, 12, 31), False)
@@ -444,7 +432,6 @@ def test_report_names_map_to_report_codes() -> None:
     assert report_code("[기재정정]사업보고서 (2023.12)") == ("11011", date(2023, 12, 31), True)
     assert report_code("[첨부정정]반기보고서 (2024.02)") == ("11012", date(2024, 2, 29), True)
     assert report_code("[첨부추가]사업보고서 (2023.12)") == ("11011", date(2023, 12, 31), False)
-    # A June quarter (a March year-end company's first quarter) has no inferable code.
     assert report_code("분기보고서 (2024.06)") is None
     assert report_code("주요사항보고서(자기주식취득결정)") is None
     assert report_code("사업보고서 (2023.13)") is None
@@ -522,7 +509,6 @@ def test_search_windows_split_into_three_calendar_months() -> None:
     assert ymd(search_windows(date(2024, 3, 1), date(2024, 5, 31), False)) == [
         ("20240301", "20240531")
     ]
-    # Month-end starts: a day the target month lacks becomes its last day.
     assert ymd(search_windows(date(2023, 11, 30), date(2024, 6, 1), False)) == [
         ("20231130", "20240228"),
         ("20240229", "20240528"),
@@ -539,7 +525,6 @@ def test_search_windows_split_into_three_calendar_months() -> None:
     assert search_windows(date(2024, 5, 5), date(2024, 5, 5), False) == [
         (date(2024, 5, 5), date(2024, 5, 5))
     ]
-    # Every start day over several years: windows tile the range exactly.
     start = date(2023, 1, 1)
     while start < date(2025, 1, 1):
         end = start + timedelta(days=400)
@@ -547,7 +532,6 @@ def test_search_windows_split_into_three_calendar_months() -> None:
         assert windows[0][0] == start and windows[-1][1] == end
         for previous, following in pairwise(windows):
             assert following[0] == previous[1] + timedelta(days=1)
-        # Three calendar months at most (92 days is the longest such span).
         assert all(a <= b and (b - a).days < 92 for a, b in windows)
         start += timedelta(days=1)
 
@@ -558,7 +542,7 @@ def test_dart_long_window_is_searched_in_order_and_paged(tmp_path) -> None:
             [_item("20240212000001", "사업보고서 (2023.12)", rcept_dt="20240212")],
             [_item("20240313000002", "사업보고서 (2023.12)", rcept_dt="20240313")],
         ],
-        "20240415": [],  # 013: no data in this window
+        "20240415": [],
         "20240715": [
             [_item("20240801000003", "반기보고서 (2024.06)", rcept_dt="20240801")],
         ],
@@ -616,8 +600,6 @@ def test_dart_key_problems_are_access_errors_without_the_key(tmp_path) -> None:
         assert status in str(raised.value) and DART_KEY not in str(raised.value)
 
 
-# DART packages ---------------------------------------------------------------------
-
 
 def test_dart_download_errors(tmp_path) -> None:
     limit = httpx.Response(
@@ -654,8 +636,6 @@ def test_dart_invalid_packages_are_quarantined(tmp_path, entries) -> None:
     keys = [key for key, _ in store.list_objects("")]
     assert keys and all(key.startswith("quarantine/dart/") for key in keys)
 
-
-# Fiscal focus ----------------------------------------------------------------------
 
 
 def _jpdei(name: str, value: str, *, dimensional: bool = False) -> XbrlFact:
@@ -751,8 +731,6 @@ def test_dart_fiscal_focus_by_report_code(tmp_path) -> None:
         assert (enriched.filing.fiscal_year, enriched.filing.fiscal_period) == expected
 
 
-# Secrets ---------------------------------------------------------------------------
-
 
 def test_redact_params_masks_every_spelling() -> None:
     text = (
@@ -766,7 +744,6 @@ def test_redact_params_masks_every_spelling() -> None:
 
 
 def test_keys_never_reach_logs_errors_or_stored_files(tmp_path, caplog) -> None:
-    """Retries, transport errors, HTTP errors and successes: no record holds a key."""
     caplog.set_level(logging.DEBUG)
     calls = {"n": 0}
 
@@ -896,8 +873,6 @@ def test_settings_keep_keys_secret(tmp_path) -> None:
         Settings(_env_file=None, env="test", edinet_doc_types="12A")
 
 
-# Policies, taxonomies, wiring --------------------------------------------------------
-
 
 def test_policies_are_disjoint_and_identify_the_operator(tmp_path) -> None:
     from sec_xbrl_warehouse.sources.registry import source_policies
@@ -959,7 +934,7 @@ def _runtime_settings(tmp_path: Path, **values) -> Settings:
 
 
 def test_runtime_services_build_edinet_and_dart(monkeypatch, tmp_path) -> None:
-    from test_esef_source import _patched_runtime  # same patched services as ESEF
+    from test_esef_source import _patched_runtime
 
     from sec_xbrl_warehouse.worker import runtime_services
 

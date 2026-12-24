@@ -34,22 +34,12 @@ class Settings(BaseSettings):
     temp_dir: Path = Path("data/tmp")
     config_dir: Path = Path("config")
 
-    # Regulators this deployment fetches from (`XBRL_ENABLED_SOURCES=sec,esef`). Every
-    # process sharing a control database should use the same list: a job for a source
-    # that isn't enabled fails permanently.
     enabled_sources: Annotated[tuple[str, ...], NoDecode] = ("sec",)
-    # filings.xbrl.org (ESEF) discovery: records per page, pages per discovery run (per
-    # country when `esef_countries` is set), and ISO country codes (empty: all).
     esef_page_size: int = Field(default=100, ge=1, le=500)
     esef_max_pages: int = Field(default=50, ge=1, le=10_000)
     esef_countries: Annotated[tuple[str, ...], NoDecode] = ()
-    # EDINET (Japan, FSA) and OpenDART (Korea, FSS) API keys. Each key is the
-    # operator's own and goes only into that regulator's requests: never into filing
-    # references, manifests, object keys, job payloads, or logs.
     edinet_api_key: SecretStr | None = None
     dart_api_key: SecretStr | None = None
-    # EDINET discovery reads one document list per day: at most this many days per
-    # run, keeping these document type codes when a run names no forms.
     edinet_max_days: int = Field(default=31, ge=1, le=366)
     edinet_doc_types: Annotated[tuple[str, ...], NoDecode] = (
         "120",
@@ -59,10 +49,7 @@ class Settings(BaseSettings):
         "160",
         "170",
     )
-    # OpenDART disclosure-search page size (the API allows 1 to 100).
     dart_page_count: int = Field(default=100, ge=1, le=100)
-    # Operator file inbox: `<inbox_dir>/<code>/index.csv` plus the files it lists, for
-    # sources without a usable API (`nse`, `mca`, `acra`). Read only; nothing is fetched.
     inbox_dir: Path = Path("data/inbox")
 
     sec_user_agent: str = "Your Name or Organization monitored-email@example.com"
@@ -84,7 +71,6 @@ class Settings(BaseSettings):
     reconciliation_max_rows: int = Field(default=50_000, gt=0)
     reconciliation_max_bytes: int = Field(default=16 * 1024**2, gt=0)
 
-    # Secrets are SecretStr so settings reprs, dumps, and tracebacks never print them.
     postgres_dsn: SecretStr = SecretStr(
         "postgresql+asyncpg://xbrl:xbrl_dev_password@localhost:5432/xbrl_control"
     )
@@ -104,8 +90,6 @@ class Settings(BaseSettings):
     object_store_region: str = "us-east-1"
     object_store_secure: bool = False
 
-    # Native Google Drive object-store backend (`XBRL_OBJECT_STORE_BACKEND=gdrive`).
-    # Stores objects flat inside `gdrive_root_folder_id` with Drive `drive.file` scope.
     gdrive_root_folder_id: str | None = None
     gdrive_client_id: str | None = None
     gdrive_client_secret: SecretStr | None = None
@@ -134,26 +118,16 @@ class Settings(BaseSettings):
     )
     arelle_timeout_seconds: float = Field(default=600, gt=0)
     arelle_memory_limit_bytes: int = Field(default=2 * 1024**3, gt=0)
-    # Successful extractions per warm Arelle child before it is replaced (1 = a new
-    # process per filing, the earlier behaviour).
     arelle_child_max_tasks: int = Field(default=20, ge=1, le=1000)
     extraction_max_bytes: int = Field(default=512 * 1024**2, gt=0)
 
     worker_id: str = "local-worker"
     worker_poll_seconds: float = Field(default=2.0, gt=0)
-    # Jobs one worker process runs at once (each with its own lease and heartbeat).
-    # worker_concurrency x arelle_memory_limit_bytes must fit the container limit.
     worker_concurrency: int = Field(default=1, ge=1, le=32)
-    # A job that finds the SEC egress lock held elsewhere is retried after this delay.
     sec_egress_busy_retry_seconds: float = Field(default=60.0, gt=0)
-    # A job deferred this long (from its first deferral) on a busy lock goes dead.
     sec_egress_max_defer_seconds: float = Field(default=6 * 3600.0, gt=0)
-    # How often a held SEC egress lock's connection is checked before SEC requests.
     sec_egress_check_seconds: float = Field(default=30.0, gt=0)
-    # A company's series rebuild runs this long after the first filing that asks
-    # for it; later filings within the window share the same rebuild.
     series_rebuild_delay_seconds: float = Field(default=60.0, ge=0)
-    # Daily-index discovery refetches a stored company older than this.
     company_refresh_days: int = Field(default=30, ge=1)
     worker_lock_timeout_seconds: int = Field(default=900, gt=30)
     worker_max_attempts: int = Field(default=5, ge=1)
@@ -163,8 +137,6 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8080, ge=1, le=65535)
     api_key: SecretStr | None = Field(default=None, min_length=32)
-    # `api serve` refuses a non-loopback bind without an API key unless this is set
-    # (Compose sets it: the container binds 0.0.0.0 behind a 127.0.0.1-only port).
     api_allow_unauthenticated_remote: bool = False
     api_max_concurrency: int = Field(default=4, gt=0, le=64)
     api_clickhouse_username: str | None = None
@@ -278,18 +250,12 @@ class Settings(BaseSettings):
     def validate_cross_field_settings(self) -> Settings:
         placeholder_tokens = ("monitored-email@example.com", "Your Name or Organization")
         if self.env != "test" and any(token in self.sec_user_agent for token in placeholder_tokens):
-            # Keep settings instantiable for `--help`; doctor and network clients call
-            # `assert_sec_identity()` before any real SEC traffic.
             pass
         if self.parquet_compression == "none":
             self.parquet_compression_level = None
         return self
 
     def assert_production_ready(self) -> None:
-        """Reject development credentials and plaintext transport in production.
-
-        Called by the API at startup and by `doctor`; other environments pass.
-        """
         if self.env != "production":
             return
         problems = []
@@ -330,7 +296,6 @@ class Settings(BaseSettings):
             raise ConfigurationError("Production settings rejected: " + "; ".join(problems))
 
     def assert_sec_identity(self) -> None:
-        """Reject the template SEC identity before a network request is made."""
         placeholder_tokens = ("monitored-email@example.com", "Your Name or Organization")
         if any(token in self.sec_user_agent for token in placeholder_tokens):
             raise ConfigurationError(
@@ -375,12 +340,10 @@ class Settings(BaseSettings):
         self.inbox_dir.mkdir(parents=True, exist_ok=True)
 
 
-# Every development default and `.env.example` credential contains this marker.
 _DEV_CREDENTIAL = "dev_password"
 
 
 def is_loopback_host(host: str) -> bool:
-    """Whether a bind address only accepts local connections."""
     return host in {"127.0.0.1", "::1", "localhost"} or host.startswith("127.")
 
 

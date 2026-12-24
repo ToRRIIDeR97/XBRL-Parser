@@ -1,4 +1,3 @@
-// Acquisition methods describe adapter capabilities, not whether an operator enabled them.
 export const SOURCES = [
   { code: 'sec', region: 'United States', name: 'SEC EDGAR', markets: 'Nasdaq, NYSE, NYSE American and other SEC filers', exchanges: ['Nasdaq', 'NYSE', 'NYSE American'], mode: 'Network adapter', hint: 'Search EDGAR for a company or ticker and open its original filings. Importing a new company into this warehouse requires an operator ingestion run.', url: 'https://www.sec.gov/edgar/search/' },
   { code: 'esef', region: 'Europe & UK', name: 'ESEF · filings.xbrl.org', markets: 'Reports published in the ESEF repository', exchanges: [], mode: 'Setup required', hint: 'Search the repository by company name or LEI. Warehouse ingestion requires confirmed reuse terms and pinned ESEF/IFRS taxonomies.', url: 'https://filings.xbrl.org/' },

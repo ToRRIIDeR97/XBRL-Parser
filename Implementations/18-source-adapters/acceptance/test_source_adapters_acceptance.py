@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 18-source-adapters."""
-
 from __future__ import annotations
 
 import os
@@ -32,7 +30,6 @@ def job(job_type: JobType, payload: dict) -> JobRecord:
     )
 
 
-# AC-1: the registry holds enabled adapters and routes by filing key.
 async def test_ac1_registry_routes_by_filing_key() -> None:
     from sec_xbrl_warehouse.exceptions import UnsupportedSourceError
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
@@ -51,7 +48,6 @@ async def test_ac1_registry_routes_by_filing_key() -> None:
         registry.adapter("esef")
 
 
-# AC-1: enabled sources come from settings; SEC is the default.
 def test_ac1_enabled_sources_setting() -> None:
     assert settings().enabled_sources == ("sec",)
     assert settings(enabled_sources=("sec", "demo")).enabled_sources == ("sec", "demo")
@@ -59,7 +55,6 @@ def test_ac1_enabled_sources_setting() -> None:
         settings(enabled_sources=("Not A Source",))
 
 
-# AC-2: a source client only talks to its own hosts, with its own identity.
 async def test_ac2_source_client_enforces_its_policy() -> None:
     from sec_xbrl_warehouse.exceptions import SourceAccessError
     from sec_xbrl_warehouse.infrastructure.http.source_client import SourceHttpClient
@@ -88,7 +83,6 @@ async def test_ac2_source_client_enforces_its_policy() -> None:
     assert seen[0].headers["User-Agent"] == "Warehouse test@example.com"
 
 
-# AC-2: the SEC client is unchanged for callers.
 def test_ac2_sec_client_keeps_its_hosts_and_errors() -> None:
     from sec_xbrl_warehouse.exceptions import SecAccessError, SourceAccessError
     from sec_xbrl_warehouse.infrastructure.http.sec_client import SecHttpClient
@@ -97,7 +91,6 @@ def test_ac2_sec_client_keeps_its_hosts_and_errors() -> None:
     assert issubclass(SecAccessError, SourceAccessError)
 
 
-# AC-3: one egress lock per source; the SEC lock keeps its name.
 def test_ac3_lock_names() -> None:
     from sec_xbrl_warehouse.infrastructure.http.egress_lock import LOCK_NAME, lock_name
 
@@ -114,7 +107,7 @@ async def test_ac3_sources_lock_independently(postgres_settings) -> None:
     demo = SourceEgressLock(postgres_settings, source="demo")
     try:
         await sec_a.acquire()
-        await demo.acquire()  # a different source is not blocked
+        await demo.acquire()
         with pytest.raises(EgressBusyError):
             await sec_b.acquire()
     finally:
@@ -122,7 +115,6 @@ async def test_ac3_sources_lock_independently(postgres_settings) -> None:
             await lock.release()
 
 
-# AC-4: discovery jobs name a source; fetch jobs are queued for what it finds.
 async def test_ac4_discovery_job_uses_the_named_source() -> None:
     from sec_xbrl_warehouse.domain.xbrl import CURRENT_EXTRACTION_REVISION
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
@@ -156,7 +148,6 @@ async def test_ac4_discovery_job_uses_the_named_source() -> None:
     assert control.jobs[0]["job_type"] == JobType.FETCH_FILING.value
 
 
-# AC-4: a discovery job for a source that isn't enabled fails without retrying.
 async def test_ac4_discovery_for_disabled_source_is_not_retried() -> None:
     from sec_xbrl_warehouse.exceptions import UnsupportedSourceError
     from sec_xbrl_warehouse.sources.registry import SourceRegistry
@@ -174,7 +165,6 @@ async def test_ac4_discovery_for_disabled_source_is_not_retried() -> None:
     assert not is_retryable_exception(raised.value)
 
 
-# AC-6: required taxonomy prefixes cover every enabled source, and only those.
 def test_ac6_taxonomy_prefixes_follow_enabled_sources(tmp_path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import required_prefixes
 

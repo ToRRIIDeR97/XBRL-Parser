@@ -135,7 +135,6 @@ async function select(company) {
   if (version !== selectionVersion) return;
   if (results[0].status === "fulfilled") {
     const points = results[0].value.items;
-    // The current financial presentation is USD-only; other units stay in filing records.
     buildYears(points.filter(isUsdPoint));
     $("company-status").textContent = state.years.length ? "Annual financials in USD. Other reported units remain available in filing records." : "No mapped USD annual financials are available. You can still browse the filing library below.";
     renderCards(); renderChart(); renderTable();
@@ -173,7 +172,6 @@ $("more-filings").addEventListener("click", async () => {
 });
 for (const id of ["filing-form", "filing-year", "filing-text"]) $(id).addEventListener("input", renderFilings);
 
-// Annual values by fiscal year; balance-sheet instants join on the fiscal year's end date.
 function buildYears(points) {
   const values = {}, yearEnd = {};
   for (const p of points) {

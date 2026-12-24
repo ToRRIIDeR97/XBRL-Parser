@@ -15,7 +15,6 @@ from sec_xbrl_warehouse.domain.enums import SEC_TABLE_LOAD_ORDER, SecTable
 from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError, SchemaDriftError
 from sec_xbrl_warehouse.infrastructure.storage.arrow_schemas import sec_typed_schema
 
-# CSV counts Unicode characters; the per-row UTF-8 byte budget is enforced separately.
 SEC_CSV_FIELD_LIMIT = 32 * 1024**2
 
 SEC_HEADERS: dict[SecTable, tuple[str, ...]] = {
@@ -152,8 +151,6 @@ class ZipManifest:
 
 
 class SecTsvBatchReader:
-    """Bounded-memory reader for tab-delimited SEC bulk ZIP members."""
-
     def __init__(self, batch_rows: int = 50_000, batch_bytes: int = 32 * 1024**2) -> None:
         if batch_rows <= 0 or batch_bytes <= 0:
             raise ValueError("Batch budgets must be positive")
@@ -201,12 +198,6 @@ class SecTsvBatchReader:
             )
 
     def iter_batches(self, zip_path: Path, table: SecTable) -> Iterator[pa.RecordBatch]:
-        """Yield raw UTF-8 string batches from one member.
-
-        Each batch carries ``sec_table``/``source_start_line`` metadata. The
-        loader passes these to `coerce_sec_batch` for strict typed conversion.
-        """
-        # Use one fixed process-wide ceiling so concurrent readers agree on the limit.
         csv.field_size_limit(SEC_CSV_FIELD_LIMIT)
         with zipfile.ZipFile(zip_path) as archive:
             manifest = self.validate_manifest(archive)
@@ -292,15 +283,6 @@ def coerce_sec_batch(
     *,
     start_line: int,
 ) -> pa.RecordBatch:
-    """Convert source strings into a typed Arrow batch matching `sec_typed_schema`.
-
-    - SEC dates parse as ``YYYYMMDD``; `accepted` as ``YYYYMMDDHHMMSS`` (UTC).
-    - Flags parse only from 0/1; integers carry range checks.
-    - NUM retains the lexical value as `value_raw` and a Decimal256-compatible
-      `value_decimal`; parsing never passes through binary floating point.
-    - A malformed cell raises `SchemaDriftError` naming table, source line,
-      column, and lexical value.
-    """
     script = _TableCoercion_Class[table]
     converted = [script(line=start_line + index).convert(row) for index, row in enumerate(rows)]
     batch = pa.RecordBatch.from_pylist(converted, schema=sec_typed_schema(table))
@@ -314,8 +296,6 @@ def coerce_sec_batch(
 
 
 class _TableCoercion:
-    """Per-table source-row converter producing the typed contract values."""
-
     def __init__(self, *, line: int) -> None:
         self.line = line
 
@@ -553,7 +533,6 @@ class _CalCoercion(_TableCoercion):
                 if name in ("grp", "arc"):
                     out[name] = self._int(raw)
                 elif name == "negative":
-                    # Preserve signed CAL weights and older 0/1 encodings as published.
                     out[name] = self._int(raw, low=-1, high=1)
                 else:
                     out[name] = self._string(raw)
@@ -581,8 +560,7 @@ def _normalize_empty(value: str | None) -> str | None:
 
 
 def bounded_tsv_lines(binary: Any, budget: int, member: str, columns: int) -> Iterator[str]:
-    # Bound logical records before csv allocates fields; quoted tabs are content.
-    limit = budget + 3 * columns + 5  # separators, enclosing quotes, BOM and CRLF
+    limit = budget + 3 * columns + 5
     line_number = 0
     size, fields = 0, 1
     quoted, field_start = False, True
@@ -606,7 +584,7 @@ def bounded_tsv_lines(binary: Any, budget: int, member: str, columns: int) -> It
                     break
                 position = end + 1
                 if raw[position : position + 1] == b'"':
-                    position += 1  # escaped quote; remain inside the field
+                    position += 1
                     continue
                 quoted = False
             else:

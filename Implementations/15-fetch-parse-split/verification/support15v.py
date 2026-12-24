@@ -1,5 +1,3 @@
-"""Fakes for 15 verification tests."""
-
 from __future__ import annotations
 
 import asyncio
@@ -88,8 +86,6 @@ class Control:
 
 
 class NoNetworkStore:
-    """A package store whose download path must never be used by parsing."""
-
     async def download_package(self, filing):
         raise AssertionError("parse must not download from the SEC")
 

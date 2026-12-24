@@ -1,5 +1,3 @@
-"""Independent verification tests for 17-filing-and-entity-keys."""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +28,6 @@ def filing(key: str, entity_key: int) -> FilingRef:
     )
 
 
-# AC-1: length and character boundaries.
 def test_ac1_boundaries() -> None:
     from sec_xbrl_warehouse.domain.sources import filing_source
 
@@ -39,8 +36,8 @@ def test_ac1_boundaries() -> None:
     assert filing_source("esef-ABC_def.123-x") == "esef"
     assert filing_source("in2-L12345") == "in2"
     for bad in (
-        "e-abc",  # source shorter than two characters
-        "abcdefghijklmnopq-1",  # source longer than sixteen characters
+        "e-abc",
+        "abcdefghijklmnopq-1",
         "esef-abc def",
         "esef-abcé",
         "0000320193-25-000079\n",
@@ -52,7 +49,6 @@ def test_ac1_boundaries() -> None:
             filing_source(bad)
 
 
-# AC-2: the entity-key ranges meet exactly at ENTITY_KEY_BASE.
 def test_ac2_range_edges() -> None:
     from sec_xbrl_warehouse.domain.sources import ENTITY_KEY_BASE
 
@@ -70,7 +66,6 @@ def test_ac2_range_edges() -> None:
     assert sec.cik == ENTITY_KEY_BASE - 1
 
 
-# AC-5: storage inventory recognizes non-SEC packages and loose members.
 def test_ac5_inventory_classifies_other_sources() -> None:
     from sec_xbrl_warehouse.infrastructure.storage.inventory import classify
 
@@ -80,7 +75,6 @@ def test_ac5_inventory_classifies_other_sources() -> None:
     assert classify(f"bronze/sec/filings/320193/0000320193-25-000079/packages/sha256={digest}/package.zip") == "bronze_packages"
 
 
-# AC-5: retire-revisions treats a non-SEC filing's saved extraction like an SEC one.
 def test_ac5_retire_revisions_handles_non_sec_keys() -> None:
     from sec_xbrl_warehouse.infrastructure.storage.maintenance import retire_superseded_revisions
 
@@ -105,7 +99,6 @@ def test_ac5_retire_revisions_handles_non_sec_keys() -> None:
     assert report["kept_without_saved_extraction"] == []
 
 
-# AC-6: refusal comes before any client use, even on a parse-only worker.
 async def test_ac6_refusal_precedes_client_checks(tmp_path) -> None:
     from sec_xbrl_warehouse.config import Settings
     from sec_xbrl_warehouse.exceptions import UnsupportedSourceError
@@ -122,7 +115,6 @@ async def test_ac6_refusal_precedes_client_checks(tmp_path) -> None:
     assert not (tmp_path / "o").exists() or not any((tmp_path / "o").rglob("*"))
 
 
-# AC-7: invalid keys are rejected by the API without a query.
 def test_ac7_api_rejects_malformed_keys_without_query() -> None:
     from sec_xbrl_warehouse.api.app import create_app
     from sec_xbrl_warehouse.api.dependencies import get_query_service
@@ -152,7 +144,6 @@ def test_ac7_api_rejects_malformed_keys_without_query() -> None:
     client.close()
 
 
-# AC-3: concurrent first use, restart, scheme separation, and bad identifiers.
 @integration
 async def test_ac3_concurrent_restart_and_schemes(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.postgres import PostgresControlRepository
@@ -184,7 +175,6 @@ async def test_ac3_concurrent_restart_and_schemes(postgres_settings) -> None:
         await fresh.close()
 
 
-# AC-4: every accession column in the control plane holds a 128-character key.
 @integration
 async def test_ac4_all_accession_columns_are_widened(postgres_settings) -> None:
     from sqlalchemy import text
@@ -206,7 +196,7 @@ async def test_ac4_all_accession_columns_are_widened(postgres_settings) -> None:
         assert all(length is None or length >= 128 for _, length in rows), rows
         key = "esef-" + "z" * 123
         await repo.upsert_filing(filing(key, 10_000_000_010))
-        await repo.upsert_filing(filing(key, 10_000_000_010))  # idempotent
+        await repo.upsert_filing(filing(key, 10_000_000_010))
         assert await repo.get_filing_manifest(key) is None
     finally:
         await repo.close()

@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 04-local-taxonomy-packages."""
-
 from __future__ import annotations
 
 import shutil
@@ -69,7 +67,6 @@ class _Http:
         return destination, sha256(self.payload).hexdigest(), len(self.payload), {}
 
 
-# AC-1: a registered, checksum-verified package works in offline mode.
 @pytest.mark.arelle
 def test_ac1_offline_extraction_resolves_through_registered_package(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import ArelleExtractor
@@ -88,7 +85,6 @@ def test_ac1_offline_extraction_resolves_through_registered_package(tmp_path: Pa
     assert not [i for i in bundle.validation_issues if "xml.xsd" in i.message]
 
 
-# AC-3: sync downloads a missing package, verifies it, and reports it ready.
 async def test_ac3_sync_downloads_and_verifies_missing_package(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import (
         package_status,
@@ -109,7 +105,6 @@ async def test_ac3_sync_downloads_and_verifies_missing_package(tmp_path: Path) -
     assert [status.state for status in package_status(settings)] == ["ok"]
 
 
-# AC-3: a checksum mismatch never leaves a package file behind.
 async def test_ac3_sync_rejects_checksum_mismatch(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import sync_taxonomy_packages

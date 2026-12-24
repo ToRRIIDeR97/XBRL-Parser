@@ -1,5 +1,3 @@
-"""Source-neutral filing keys and entity keys (plan 17)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -51,7 +49,7 @@ def _filing(key: str = ESEF_KEY, cik: int = ENTITY_KEY_BASE + 1) -> FilingRef:
         ("secx-1", "secx"),
         ("s1-1", "s1"),
         ("a" * 16 + "-x", "a" * 16),
-        ("esef-" + "x" * 123, "esef"),  # exactly 128 characters
+        ("esef-" + "x" * 123, "esef"),
         ("edinet-a.b_c-D", "edinet"),
     ],
 )
@@ -65,10 +63,10 @@ def test_filing_source_accepts_both_key_forms(key: str, source: str) -> None:
         "",
         "sec-1",
         "sec-0000320193-25-000079",
-        "a-1",  # source too short
-        "a" * 17 + "-1",  # source too long
+        "a-1",
+        "a" * 17 + "-1",
         "1sef-1",
-        "esef-" + "x" * 124,  # 129 characters
+        "esef-" + "x" * 124,
         "esef-.hidden",
         "esef-_x",
         "esef-a b",
@@ -78,7 +76,7 @@ def test_filing_source_accepts_both_key_forms(key: str, source: str) -> None:
         "esef-a\\b",
         "esef-é",
         "esef-a/b",
-        "٠٠٠٠٣٢٠١٩٣-25-000079",  # non-ASCII digits
+        "٠٠٠٠٣٢٠١٩٣-25-000079",
         "esef_x-1",
     ],
 )

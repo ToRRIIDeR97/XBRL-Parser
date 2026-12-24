@@ -1,12 +1,3 @@
-"""The ESEF source adapter: EU/UK annual reports from XBRL International's filings.xbrl.org.
-
-filings.xbrl.org serves a JSON:API at `https://filings.xbrl.org/api`. Discovery pages
-`/api/filings` newest first; each kept record becomes a `FilingRef` keyed
-`esef-<fxo_id>` with an entity key allocated from the issuer's LEI. A package is the
-report package zip the site publishes, checked against the SHA-256 the site publishes
-and stored byte-identical as the filing's package archive.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -58,8 +49,6 @@ LEI_SCHEME = "http://standards.iso.org/iso/17442"
 FXO_HOST = "filings.xbrl.org"
 FXO_BASE = f"https://{FXO_HOST}"
 
-# filings.xbrl.org only; at most 2 requests/s. `esef_policy(settings)` adds the
-# warehouse user agent (`XBRL_SEC_USER_AGENT`, the identity every outbound path sends).
 ESEF_POLICY = SourcePolicy(
     code=ESEF_SOURCE,
     allowed_hosts=frozenset({FXO_HOST}),
@@ -68,9 +57,6 @@ ESEF_POLICY = SourcePolicy(
     headers={"Accept": "application/vnd.api+json, application/json;q=0.9, */*;q=0.8"},
 )
 
-# Scheme-less taxonomy prefixes ESEF filings import: the ESMA ESEF taxonomy and the
-# IFRS Accounting Taxonomy years named by the ESEF RTS. Must match
-# `source_required_prefixes.esef` in `config/taxonomy_packages.yml`.
 ESEF_TAXONOMY_PREFIXES: tuple[str, ...] = (
     "www.esma.europa.eu/taxonomy/2019-03-27/",
     "www.esma.europa.eu/taxonomy/2020-03-16/",
@@ -94,14 +80,12 @@ class EntityKeys(Protocol):
 
 
 def esef_policy(settings: Settings) -> SourcePolicy:
-    """`ESEF_POLICY` with the warehouse user agent."""
     return replace(
         ESEF_POLICY, headers={**ESEF_POLICY.headers, "User-Agent": settings.sec_user_agent}
     )
 
 
 def normalize_lei(value: object) -> str | None:
-    """An LEI without surrounding whitespace, upper-cased; None if it isn't LEI-shaped."""
     if not isinstance(value, str):
         return None
     lei = value.strip().upper()
@@ -109,12 +93,6 @@ def normalize_lei(value: object) -> str | None:
 
 
 class EsefSourceAdapter:
-    """Discovery, package download, and fiscal focus for filings.xbrl.org.
-
-    `http` is the source's `SourceHttpClient` (None on parse-only workers, which only
-    use `fiscal_focus`); `entity_keys` allocates entity keys (the control repository).
-    """
-
     code = ESEF_SOURCE
     taxonomy_prefixes = ESEF_TAXONOMY_PREFIXES
 
@@ -130,15 +108,7 @@ class EsefSourceAdapter:
         self.object_store = object_store
         self.entity_keys = entity_keys
 
-    # Discovery -------------------------------------------------------------------
-
     async def discover(self, request: DiscoveryRequest) -> DiscoveryResult:
-        """ESEF reports added to filings.xbrl.org in `[filed_from, filed_to]`.
-
-        Pages `/api/filings` newest first (per configured country) and stops once a
-        page reaches back before `filed_from`, when there is no next page, or after
-        `esef_max_pages` pages.
-        """
         entity: str | None = None
         if request.entity is not None:
             entity = normalize_lei(request.entity)
@@ -198,7 +168,6 @@ class EsefSourceAdapter:
         entity: str | None,
         keys: dict[str, int],
     ) -> FilingRef | None:
-        """The record as a `FilingRef`; None outside the request, `_Skip` when unsafe."""
         attributes = record.get("attributes")
         if not isinstance(attributes, dict):
             raise _Skip("record has no attributes")
@@ -245,17 +214,7 @@ class EsefSourceAdapter:
         except ValueError as exc:
             raise _Skip(f"invalid filing reference: {exc}") from None
 
-    # Package download ------------------------------------------------------------
-
     async def download_package(self, filing: FilingRef) -> FilingPackageManifest:
-        """Download, verify, and store the filing's report package.
-
-        The record is read again so the package URL and digest are current. The
-        bytes must match the published SHA-256 (nothing is stored otherwise) and pass
-        the archive limits; the zip is stored byte-identical at
-        `filing_package_key(filing, sha256)`. A verified package that fails the
-        archive checks is kept under `quarantine/esef/` for diagnosis.
-        """
         if filing_source(filing.accession) != ESEF_SOURCE:
             raise UnsupportedSourceError(
                 f"The ESEF adapter can't fetch {filing.source} filing {filing.accession}"
@@ -302,7 +261,6 @@ class EsefSourceAdapter:
             prefix="esef-download-", dir=self.settings.temp_dir
         ) as directory:
             archive = Path(directory) / "package.zip"
-            # Raises ArtifactIntegrityError on a digest mismatch before anything is stored.
             await http.download(
                 url, archive, expected_sha256=digest, max_bytes=self.settings.filing_max_bytes
             )
@@ -337,7 +295,6 @@ class EsefSourceAdapter:
         try:
             stored = await asyncio.to_thread(self.object_store.put_bytes, payload, cache_key)
         except ArtifactIntegrityError:
-            # A concurrent fetch stored its manifest first; reuse it.
             cached = await asyncio.to_thread(self._cached_manifest, cache_key, package_key, filing)
             if cached is None:
                 raise
@@ -352,7 +309,6 @@ class EsefSourceAdapter:
     def _cached_manifest(
         self, key: str, package_key: str, filing: FilingRef
     ) -> FilingPackageManifest | None:
-        """The manifest stored by an earlier fetch of the same package bytes, if any."""
         if not self.object_store.exists(key) or not self.object_store.exists(package_key):
             return None
         with tempfile.TemporaryDirectory(dir=self.settings.temp_dir) as directory:
@@ -367,16 +323,9 @@ class EsefSourceAdapter:
             update={"manifest_object_key": key, "manifest_checksum_sha256": stored.checksum_sha256}
         )
 
-    # Fiscal focus ----------------------------------------------------------------
-
     def fiscal_focus(
         self, bundle: XbrlExtractionBundle
     ) -> tuple[XbrlExtractionBundle, Sequence[ValidationIssue]]:
-        """ESEF reports are annual: `FY` and the reporting period's end year.
-
-        Without a report date the year is the end year of the latest
-        non-dimensional duration fact.
-        """
         filing = bundle.filing
         issues: list[ValidationIssue] = []
         year: int | None = filing.report_date.year if filing.report_date else None
@@ -453,7 +402,6 @@ def _record_date(record: dict[str, Any]) -> date | None:
 
 
 def _optional_date(value: object) -> date | None:
-    """`YYYY-MM-DD` from a date or timestamp string; None when absent."""
     if value is None or value == "":
         return None
     if not isinstance(value, str):
@@ -462,7 +410,6 @@ def _optional_date(value: object) -> date | None:
 
 
 def _site_path(value: object) -> str | None:
-    """A host-relative filings.xbrl.org path (or a full URL on that host), else None."""
     if not isinstance(value, str) or not value:
         return None
     parts = urlsplit(value)
@@ -479,7 +426,7 @@ def _site_path(value: object) -> str | None:
 
 
 class _Skip(Exception):
-    """A filings.xbrl.org record that can't become a safe `FilingRef`."""
+    pass
 
 
 def _log_skip(record: dict[str, Any], reason: str) -> None:
@@ -502,12 +449,6 @@ def _manifest_key(filing: FilingRef, digest: str) -> str:
 def _package_members(
     archive: Path, settings: Settings, url: str, report_name: str | None
 ) -> tuple[PackageMember, ...]:
-    """Validate a report package and describe its entries; one entry is the report.
-
-    Applies the bulk ZIP checks (traversal, member count, expanded bytes, compression
-    ratio, sizes) bounded by the filing limits. The entrypoint is the inline XBRL
-    report under `reports/`; the published `report_url` decides between several.
-    """
     scoped = settings.model_copy(
         update={
             "zip_max_members": min(settings.zip_max_members, settings.filing_max_members),
@@ -551,7 +492,6 @@ def _package_members(
 
 
 def _is_report(name: str) -> bool:
-    """`<top>/reports/<file>` (or `reports/<file>`) with an (X)HTML suffix."""
     parts = PurePosixPath(name).parts
     return (
         len(parts) in {2, 3}

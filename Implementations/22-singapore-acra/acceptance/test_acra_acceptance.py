@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 22-singapore-acra."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -23,7 +21,6 @@ def request(**values):
     return DiscoveryRequest(**{"filed_from": None, "filed_to": None, "entity": None, "forms": (), **values})
 
 
-# AC-1: the ACRA profile keys issuers by UEN.
 def test_ac1_profile() -> None:
     from sec_xbrl_warehouse.sources.inbox import ACRA_PROFILE
 
@@ -32,7 +29,6 @@ def test_ac1_profile() -> None:
     assert ACRA_PROFILE.default_fiscal_period == "FY"
 
 
-# AC-2: ACRA XBRL financial statements load through the inbox with UEN entity keys.
 async def test_ac2_acra_rows(tmp_path) -> None:
     keys = EntityKeys()
     write_inbox(
@@ -51,7 +47,6 @@ async def test_ac2_acra_rows(tmp_path) -> None:
     assert list(keys.keys) == [("https://www.acra.gov.sg/uen", "199901234A")]
 
 
-# AC-3: the stored package keeps ACRA's instance as the entrypoint.
 async def test_ac3_package(tmp_path) -> None:
     write_inbox(tmp_path / "inbox", "acra",
                 [row("199901234A-FS-2024", "fs.xml", entity_id="199901234A", form="FS")], {"fs.xml": instance()})

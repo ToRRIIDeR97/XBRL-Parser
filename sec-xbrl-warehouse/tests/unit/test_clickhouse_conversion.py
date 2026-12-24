@@ -152,7 +152,6 @@ def test_contexts_table_matches_arrow_contract() -> None:
 
 
 def test_concepts_table_matches_arrow_contract() -> None:
-    # Silver keeps every concept; ClickHouse `xbrl_concepts` keeps extensions only.
     table = silver_concepts_table(_bundle())
     assert table.schema == xbrl_warehouse_schema("concepts")
     assert table.num_rows == 1
@@ -264,7 +263,6 @@ def test_hash_columns_encode_to_32_bytes() -> None:
     assert encoded.column("footnote_ids")[0].as_py() == [bytes.fromhex(digest)]
     assert encoded.column("concept_name")[0].as_py() == "Revenues"
     assert encode_hash_columns("sec_tags", table).equals(table)
-    # A non-hex identifier is stored as its SHA-256 (matching the upgrade's mapping).
     other = encode_hash_columns("xbrl_facts", table.set_column(0, "fact_id", pa.array(["f1"])))
     assert other.column("fact_id")[0].as_py() == hashlib.sha256(b"f1").digest()
 
@@ -327,7 +325,7 @@ def test_bundle_insert_skips_taxonomy_rows_already_inserted_by_this_process() ->
     bundle = base.model_copy(update={"concepts": (standard, extension)})
 
     first = warehouse.insert_xbrl_bundle(bundle)
-    assert first["concepts"] == 1  # extension concepts only
+    assert first["concepts"] == 1
     assert ("taxonomy_concepts", 1) in inserted
     inserted.clear()
     second = warehouse.insert_xbrl_bundle(bundle)

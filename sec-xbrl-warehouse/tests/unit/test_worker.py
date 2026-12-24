@@ -159,7 +159,7 @@ def test_worker_fails_job_on_handler_error() -> None:
     )
     job = _job(JobType.DOWNLOAD_BULK)
     asyncio.run(worker._execute(job))
-    assert control.captured[2] is False  # SchemaDrift is not retryable
+    assert control.captured[2] is False
 
 
 def test_worker_cancels_handler_when_lease_is_lost() -> None:
@@ -300,7 +300,6 @@ def test_build_handlers_wires_incremental_mapping_and_discovery(tmp_path) -> Non
         )
     )
     assert reconciled == {"accession": _filing().accession}
-    # map_canonical loads facts from the saved extraction, not from the payload.
     mapped = asyncio.run(
         handlers[JobType.MAP_CANONICAL](
             _job(
@@ -314,7 +313,7 @@ def test_build_handlers_wires_incremental_mapping_and_discovery(tmp_path) -> Non
         "extraction_revision": 3,
         "mapped": 0,
         "unmapped": 0,
-        "series": {"status": "skipped"},  # the fake warehouse can't store series
+        "series": {"status": "skipped"},
     }
     assert mapper.received == ((), _filing(), 3)
     with pytest.raises(Exception, match="No saved extraction"):
@@ -335,7 +334,6 @@ def test_build_handlers_wires_incremental_mapping_and_discovery(tmp_path) -> Non
         )
     )
     assert discovered == {"filings_enqueued": 1}
-    # Discovery fans out fetch jobs at the current extraction revision.
     assert control.jobs[0]["job_type"] == JobType.FETCH_FILING.value
     assert control.jobs[0]["idempotency_key"] == "fetch:0000000001-26-000001:3"
 
@@ -384,7 +382,6 @@ def test_retryable_exception_unwraps_causes_and_database_errors() -> None:
     assert is_retryable_exception(DatabaseError("deadlock detected"))
     assert not is_retryable_exception(DatabaseError("invalid statement"))
 
-    # SQLAlchemy chains the asyncpg driver error as the cause; the message still decides.
     class DeadlockDetectedError(Exception):
         pass
 
@@ -411,7 +408,6 @@ def test_worker_claims_only_requested_job_types() -> None:
 
     for job_types, claimed in (
         ([JobType.FETCH_FILING], (JobType.FETCH_FILING,)),
-        # Jobs that queue series rebuilds also claim them.
         ([JobType.PARSE_FILING], (JobType.PARSE_FILING, JobType.REBUILD_SERIES)),
     ):
         requested.clear()
@@ -770,7 +766,6 @@ def test_concurrent_jobs_each_keep_their_own_heartbeat_and_lease() -> None:
     async def handler(record):
         lease = current_checkpoint_lease()
         await asyncio.sleep(0.08)
-        # Each task keeps its own job's lease while others run.
         return {"lease": lease.id if lease is not None else None}
 
     control = _Control()

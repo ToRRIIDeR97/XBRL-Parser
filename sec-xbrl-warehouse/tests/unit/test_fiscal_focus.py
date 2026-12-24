@@ -143,7 +143,6 @@ def test_filing_upsert_keeps_stored_fiscal_fields_when_new_value_is_null() -> No
     for column in ("fiscal_year", "fiscal_period", "report_date"):
         assert f"{column} = coalesce(excluded.{column}, filings.{column})" in sql
     assert "coalesce(excluded.form" not in sql
-    # The post-extraction upsert writes derived values as they are, NULL included.
     plain = str(filing_upsert_statement(values).compile(dialect=postgresql.dialect()))
     assert "coalesce" not in plain
 

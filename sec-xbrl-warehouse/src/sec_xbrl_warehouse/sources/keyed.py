@@ -1,12 +1,3 @@
-"""Shared pieces of the key-gated regulator APIs (EDINET and OpenDART).
-
-Both APIs take the operator's key as a query parameter and answer errors with a
-small JSON or XML body instead of the requested zip. The key lives only in the
-outgoing request: URLs kept anywhere else (filing references, manifests, object
-metadata, logs, exception messages) are built without it, and any failure whose
-text or chain mentions it is re-raised with the key masked and the chain dropped.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -35,7 +26,6 @@ from sec_xbrl_warehouse.ingestion.filing_downloader import _safe_package_name, f
 from sec_xbrl_warehouse.sources.base import REDACTED, SourcePolicy
 from sec_xbrl_warehouse.sources.esef import _manifest_key
 
-# Largest error body read back from a non-zip download.
 _ERROR_BODY_BYTES = 64 * 1024
 
 
@@ -44,7 +34,6 @@ class EntityKeys(Protocol):
 
 
 def required_key(value: SecretStr | None, source: str, variable: str) -> str:
-    """The configured API key; `ConfigurationError` (before any request) when unset."""
     key = value.get_secret_value().strip() if value is not None else ""
     if not key:
         raise ConfigurationError(f"{source} needs an API key: set {variable}")
@@ -52,11 +41,6 @@ def required_key(value: SecretStr | None, source: str, variable: str) -> str:
 
 
 async def redacted[T](call: Awaitable[T], key: str, policy: SourcePolicy) -> T:
-    """Await `call`; a failure that mentions `key` is re-raised masked and unchained.
-
-    `SourceHttpClient` already masks the policy's credential parameters; this is the
-    adapter's own guard for anything else that might echo the key.
-    """
     try:
         return await call
     except Exception as exc:
@@ -100,15 +84,6 @@ def store_zip_package(
     source_url: str,
     entrypoint: Callable[[Sequence[str]], str],
 ) -> FilingPackageManifest:
-    """Validate a downloaded zip, store it once, and return (or reuse) its manifest.
-
-    The archive gets the bulk zip checks bounded by the filing limits and safe member
-    names; `entrypoint` picks the one instance among the member names (or raises
-    `ArtifactIntegrityError`). A zip that fails is kept under
-    `quarantine/<source>/filings/<key>/sha256=<digest>/package.zip`. The zip is
-    stored byte-identical at `filing_package_key(filing, sha256)`; fetching identical
-    bytes again returns the stored manifest. `source_url` must not carry a key.
-    """
     digest = sha256_file(archive)
     package_key = filing_package_key(filing, digest)
     cache_key = _manifest_key(filing, digest)
@@ -137,7 +112,6 @@ def store_zip_package(
     try:
         stored = store.put_bytes(manifest.model_dump_json().encode("utf-8"), cache_key)
     except ArtifactIntegrityError:
-        # A concurrent fetch stored its manifest first; reuse it.
         cached = _cached_manifest(settings, store, cache_key, package_key, filing)
         if cached is None:
             raise
@@ -212,7 +186,6 @@ def _members(
 
 
 def single_entrypoint(candidates: Sequence[str], what: str) -> str:
-    """The only candidate; `ArtifactIntegrityError` for none or several."""
     if not candidates:
         raise ArtifactIntegrityError(f"Package has no {what}")
     if len(candidates) > 1:

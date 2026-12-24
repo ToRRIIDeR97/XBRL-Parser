@@ -22,14 +22,6 @@ _END = "DocumentPeriodEndDate"
 def derive_fiscal_focus(
     bundle: XbrlExtractionBundle,
 ) -> tuple[FilingRef, tuple[ValidationIssue, ...]]:
-    """Fill filing fiscal fields from the bundle's non-dimensional dei facts.
-
-    Returns the enriched `FilingRef` and the diagnostics. Raw facts are not
-    changed. A dei value replaces a different discovery value (with a
-    warning); conflicting or invalid dei values leave the field NULL. Without
-    a dei fact for a field, the discovery value passes through. `report_date`
-    is filled only when discovery supplied none.
-    """
     filing = bundle.filing
     issues: list[ValidationIssue] = []
     values: dict[str, list[XbrlFact]] = {_YEAR: [], _PERIOD: [], _END: []}
@@ -75,7 +67,6 @@ def derive_fiscal_focus(
 
 
 def _comparable(value: object) -> object:
-    # Discovery may spell the period in another case ("q1"); that isn't a mismatch.
     return value.strip().upper() if isinstance(value, str) else value
 
 
@@ -97,11 +88,8 @@ def _resolve(
     field: str,
     issues: list[ValidationIssue],
 ) -> Any:
-    """Return the single dei value, None on conflict/invalid, or `_ABSENT`."""
     if not facts:
         return _ABSENT
-    # Invalid lexical values are keyed by their text so that two different
-    # invalid values still count as a conflict.
     keys: dict[object, str] = {}
     for fact in facts:
         lexical = _lexical(fact)

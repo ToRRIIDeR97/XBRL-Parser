@@ -1,5 +1,3 @@
-"""Independent verification tests for 21-file-inbox-india."""
-
 from __future__ import annotations
 
 import sys
@@ -30,7 +28,6 @@ def request(**values):
     return DiscoveryRequest(**{"filed_from": None, "filed_to": None, "entity": None, "forms": (), **values})
 
 
-# AC-1: duplicate ids are an operator error, not a silent overwrite.
 async def test_ac1_duplicate_native_ids(tmp_path) -> None:
     write_inbox(tmp_path / "inbox", "nse", [row("DUP-1", "a.xml"), row("DUP-1", "b.xml")],
                 {"a.xml": instance(), "b.xml": instance()})
@@ -38,7 +35,6 @@ async def test_ac1_duplicate_native_ids(tmp_path) -> None:
         await adapter(tmp_path).discover(request())
 
 
-# AC-1: a missing required column is named in the error.
 async def test_ac1_missing_column(tmp_path) -> None:
     inbox = tmp_path / "inbox" / "nse"
     inbox.mkdir(parents=True)
@@ -47,14 +43,12 @@ async def test_ac1_missing_column(tmp_path) -> None:
         await adapter(tmp_path).discover(request())
 
 
-# AC-1: no inbox folder or an empty index is an empty result, not an error.
 async def test_ac1_empty_states(tmp_path) -> None:
     assert (await adapter(tmp_path).discover(request())).filings == ()
     write_inbox(tmp_path / "inbox", "nse", [], {})
     assert (await adapter(tmp_path).discover(request())).filings == ()
 
 
-# AC-1: entity and form filters; rows with bad dates or ids are skipped, not fatal.
 async def test_ac1_filters_and_bad_rows(tmp_path) -> None:
     write_inbox(
         tmp_path / "inbox", "nse",
@@ -73,7 +67,6 @@ async def test_ac1_filters_and_bad_rows(tmp_path) -> None:
     assert [f.accession for f in (await source.discover(request(forms=("results",)))).filings] == ["nse-A-1"]
 
 
-# AC-1: without a fiscal period the profile default (FY) and the period-end year apply.
 async def test_ac1_fiscal_defaults(tmp_path) -> None:
     write_inbox(tmp_path / "inbox", "nse", [row("A-1", "a.xml", fiscal_period="", period_end="2025-03-31")],
                 {"a.xml": instance()})
@@ -82,7 +75,6 @@ async def test_ac1_fiscal_defaults(tmp_path) -> None:
     assert (filing.fiscal_year, filing.fiscal_period) == (2025, "FY")
 
 
-# AC-3: a symlink that leaves the inbox is refused even though its name looks local.
 async def test_ac3_symlink_escape(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
 
@@ -95,7 +87,6 @@ async def test_ac3_symlink_escape(tmp_path) -> None:
         await source.download_package((await source.discover(request())).filings[0])
 
 
-# AC-3: size limit, missing file, two instances in one zip, and a non-XBRL single file.
 @pytest.mark.parametrize(
     ("file", "data"),
     [
@@ -122,7 +113,6 @@ async def test_ac3_missing_file(tmp_path) -> None:
         await source.download_package((await source.discover(request())).filings[0])
 
 
-# AC-2: a later edit to the inbox file doesn't change the stored package for the same filing.
 async def test_ac2_stored_bytes_are_immutable(tmp_path) -> None:
     write_inbox(tmp_path / "inbox", "nse", [row("A-1", "a.xml")], {"a.xml": instance("v1")})
     source = adapter(tmp_path)
@@ -130,5 +120,5 @@ async def test_ac2_stored_bytes_are_immutable(tmp_path) -> None:
     first = await source.download_package(filing)
     (tmp_path / "inbox" / "nse" / "a.xml").write_bytes(instance("v2"))
     second = await source.download_package(filing)
-    assert first.package_object_key != second.package_object_key  # new bytes, new content address
+    assert first.package_object_key != second.package_object_key
     assert first.package_checksum_sha256 != second.package_checksum_sha256

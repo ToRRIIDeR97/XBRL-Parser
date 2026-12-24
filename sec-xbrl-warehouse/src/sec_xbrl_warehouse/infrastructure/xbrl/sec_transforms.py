@@ -1,21 +1,3 @@
-"""Arelle plugin registering the SEC inline XBRL transformation registry.
-
-EDGAR filings format cover-page and some numeric facts with `ixt-sec`
-transforms (namespace `http://www.sec.gov/inlineXBRL/transformation/2015-08-31`).
-`arelle-release` does not ship that registry, so this in-repo plugin registers
-the transforms through Arelle's `ModelManager.LoadCustomTransforms` hook,
-following the SEC "Inline XBRL Transformation Registry" semantics. Arelle still
-parses the document, applies each transform, and validates the result against
-the concept's type; these functions only map displayed text to an XBRL lexical
-value.
-
-A transform that cannot map its input raises Arelle's `FunctionArgType`, which
-Arelle reports as `ix11.10.1.2:transformValueError`. Formats in the namespace
-that are not registered here are reported by Arelle as `invalidTransformation`.
-
-The module imports nothing from `sec_xbrl_warehouse`; Arelle loads it by path.
-"""
-
 from __future__ import annotations
 
 import calendar
@@ -26,8 +8,6 @@ from decimal import Decimal
 from typing import Any
 
 SEC_TRANSFORM_NAMESPACE = "http://www.sec.gov/inlineXBRL/transformation/2015-08-31"
-# Version of this implementation. Increment it (and the extraction revision)
-# whenever a mapping or a transform's output changes.
 SEC_TRANSFORM_REGISTRY_VERSION = "2015-08-31/sec-xbrl-warehouse-2"
 
 
@@ -39,7 +19,6 @@ def _fail(expected: str) -> Exception:
 
 
 def _key(text: str) -> str:
-    """Normalize displayed text for table lookup (case, accents, punctuation)."""
     text = unicodedata.normalize("NFKD", text.replace("\u2019", "'"))
     text = "".join(char for char in text if not unicodedata.combining(char)).lower()
     text = re.sub(r"[^a-z0-9' ]+", " ", text)
@@ -55,9 +34,6 @@ def _table(rows: str) -> dict[str, str]:
     return table
 
 
-# --- Ballot-box transforms -------------------------------------------------
-
-# U+2610 ballot box, U+2611 with check, U+2612 with X.
 _BALLOT_BOXES = {"\u2610": False, "\u2611": True, "\u2612": True}
 
 
@@ -75,14 +51,6 @@ def boolballotbox(arg: str) -> str:
 def yesnoballotbox(arg: str) -> str:
     return "Yes" if _ballot(arg, "yesnoballotbox") else "No"
 
-
-# --- Name-to-code transforms -----------------------------------------------
-#
-# Name tables are data taken from the SEC registry: each row is
-# `CODE:name|name` with names already normalized by `_key`. Codes follow the
-# dei code lists (stateOrProvinceItemType, countryCodeItemType,
-# edgarExchangeCodeItemType) and the SEC "EDGAR State and Country Codes".
-# Matching is on the whole normalized text; anything else fails.
 
 _STATES = _table(
     """
@@ -413,8 +381,6 @@ ZW:zimbabwe
 """
 )
 
-# EDGAR codes for Canadian provinces, US territories, and countries. US states
-# are not part of this registry transform (use stateprovnameen).
 _EDGAR_LOCATIONS = _table(
     """
 B5:american samoa
@@ -723,7 +689,6 @@ stateprovnameen = _lookup(_STATES, "stateprovnameen")
 edgarprovcountryen = _lookup(_EDGAR_LOCATIONS, "edgarprovcountryen")
 exchnameen = _lookup(_EXCHANGES, "exchnameen")
 
-# dei filerCategoryItemType (2024 and later) has only these three values.
 _FILER_CATEGORIES = {
     _key(name): name
     for name in ("Large Accelerated Filer", "Accelerated Filer", "Non-accelerated Filer")
@@ -732,7 +697,6 @@ _FILER_CATEGORIES = {
 
 def entityfilercategoryen(arg: str) -> str:
     text = arg.strip()
-    # "Non" must be separated from "accelerated" ("Non-accelerated", "Non accelerated").
     if re.match(r"(?i)non\w", text):
         raise _fail("ixt-sec:entityfilercategoryen")
     category = _FILER_CATEGORIES.get(_key(text))
@@ -740,8 +704,6 @@ def entityfilercategoryen(arg: str) -> str:
         raise _fail("ixt-sec:entityfilercategoryen")
     return category
 
-
-# --- Numeric transforms ----------------------------------------------------
 
 _UNITS = {
     word: value
@@ -784,23 +746,18 @@ _SCALES = {
     "quadrillion": 10**15,
     "quintillion": 10**18,
 }
-# Hyphen and dash characters accepted between number words.
 _DASHES = "\u058a\u05be\u2010\u2011\u2012\u2013\u2014\u2015\ufe58\ufe63\uff0d-"
 _NUMBER_SEPARATORS = re.compile(f"[,\\s{_DASHES}]+")
 
 
 def _words_to_number(text: str) -> int | None:
-    """Parse an English cardinal in words: `twelve thousand`, `one hundred and five`.
-
-    Digits, fractions, and articles ("a hundred") are not number words.
-    """
     words = [word for word in _NUMBER_SEPARATORS.split(text.strip().lower()) if word]
     if not words:
         return None
     if words in (["zero"], ["no"], ["none"], ["nil"]):
         return 0
     total = 0
-    group = 0  # value below the current scale word, at most 999
+    group = 0
     last_scale = None
     previous = ""
     for word in words:
@@ -852,11 +809,6 @@ def numnan(arg: str) -> str:
     return "NaN"
 
 
-# --- Duration transforms ---------------------------------------------------
-
-# The SEC registry converts fractional units with an average month of
-# 30.4375 days, truncates at each step, and goes no lower than whole days
-# (duryear, durmonth, durweek) or whole hours (durday, durhour).
 _DAYS_PER_MONTH = Decimal("30.4375")
 _DECIMAL_TEXT = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*")
 
@@ -869,11 +821,6 @@ def _number(arg: str, name: str) -> tuple[str, Decimal]:
 
 
 def _duration(sign: str, parts: list[tuple[int, str]]) -> str:
-    """Render `[(value, designator)]`; the first part is always shown, zeros after it aren't.
-
-    Designators are `Y`, `M`, `D`, or `H` (hours go after `T`). A zero duration
-    has no sign.
-    """
     if all(value == 0 for value, _ in parts):
         sign = ""
     shown = [parts[0], *[(value, unit) for value, unit in parts[1:] if value]]
@@ -925,7 +872,6 @@ _DURATION_PARTS = re.compile(
 
 
 def durwordsen(arg: str) -> str:
-    """`two years, six months` -> `P2Y6M`; years, months, and days only."""
     match = _DURATION_PARTS.fullmatch(arg)
     if match is None or not any(match.group(unit) for unit in "YMD"):
         raise _fail("ixt-sec:durwordsen")
@@ -943,19 +889,14 @@ def durwordsen(arg: str) -> str:
     return "P" + "".join(designators) if designators else "P0D"
 
 
-# --- Date transforms -------------------------------------------------------
-
 _QUARTERS = {"1": 3, "first": 3, "2": 6, "second": 6, "3": 9, "third": 9}
 _QUARTERS |= {"4": 12, "fourth": 12, "last": 12}
 _QUARTER = r"(1|2|3|4|first|second|third|fourth|last)"
-# Quarter before year ("Q1 2025", "first quarter of fiscal 2025") or year
-# before quarter ("2025 Q1", "2025, third quarter").
 _QUARTER_FIRST = re.compile(rf"\s*(?:[^\W\d]\D*?)?{_QUARTER}\D*?(\d{{4}})\s*", re.IGNORECASE)
 _YEAR_FIRST = re.compile(rf"\s*(\d{{4}})\D*?{_QUARTER}(?:(?!\d).*\w)?\s*", re.IGNORECASE)
 
 
 def datequarterend(arg: str) -> str:
-    """Calendar end date of the named quarter: `Q1 2025` -> `2025-03-31`."""
     match = _QUARTER_FIRST.fullmatch(arg)
     if match is not None:
         quarter, year = match.group(1), match.group(2)
@@ -992,7 +933,6 @@ SEC_TRANSFORMS: dict[str, Callable[[str], str]] = {
 
 
 def load_custom_transforms(custom_transforms: dict[Any, Callable[[str], str]]) -> None:
-    """`ModelManager.LoadCustomTransforms` hook: register every `ixt-sec` function."""
     from arelle.ModelValue import qname
 
     for name, function in SEC_TRANSFORMS.items():

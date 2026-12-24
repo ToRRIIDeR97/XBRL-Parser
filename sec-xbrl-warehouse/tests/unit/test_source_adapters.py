@@ -1,5 +1,3 @@
-"""Source registry, per-source HTTP client, SEC adapter, and source-aware discovery."""
-
 from __future__ import annotations
 
 import asyncio
@@ -159,8 +157,6 @@ class _Lock:
         self.released += 1
 
 
-# Registry
-
 
 def test_registry_rejects_duplicate_and_malformed_codes() -> None:
     with pytest.raises(ValueError, match="Duplicate"):
@@ -182,8 +178,6 @@ def test_registry_dispatches_fiscal_focus_and_needs_a_package_handler(tmp_path) 
     with pytest.raises(UnsupportedSourceError):
         registry.fiscal_focus(_bundle(_filing("esef-NOT-ENABLED")))
 
-
-# Source HTTP client
 
 
 async def test_source_client_takes_its_lock_once_and_not_for_refused_urls() -> None:
@@ -253,8 +247,6 @@ def test_policy_and_settings_validate_source_codes(monkeypatch) -> None:
             _settings(enabled_sources=invalid)
 
 
-# SEC adapter
-
 
 async def test_sec_adapter_maps_entity_to_cik_and_needs_its_collaborators() -> None:
     class _Submissions:
@@ -287,11 +279,9 @@ def test_sec_adapter_fiscal_focus_matches_derive_fiscal_focus() -> None:
     focused, issues = SecSourceAdapter().fiscal_focus(bundle)
     expected_filing, expected_issues = derive_fiscal_focus(bundle)
     assert focused.filing == expected_filing and focused.filing.fiscal_year == 2025
-    assert tuple(issues) == tuple(expected_issues) and issues  # dei replaced discovery
+    assert tuple(issues) == tuple(expected_issues) and issues
     assert focused.facts == bundle.facts
 
-
-# Discovery jobs
 
 
 def test_discovery_defaults_to_sec_and_maps_legacy_cik_to_entity() -> None:
@@ -316,7 +306,6 @@ def test_discovery_rejects_filings_of_another_source_before_any_write() -> None:
     with pytest.raises(ValueError, match="other sources"):
         asyncio.run(handlers[JobType.DISCOVER_FILINGS](_job({"source": "demo"})))
     assert control.jobs == [] and control.companies == []
-    # SEC default forms never reach another source's adapter.
     assert demo.requests[0].forms == ()
 
 
@@ -375,8 +364,6 @@ def test_requires_network_per_source() -> None:
     assert requires_network(None, "esef") is True
 
 
-# Taxonomy prefixes
-
 
 def test_source_prefixes_strip_schemes_and_tolerate_missing_entries(tmp_path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import required_prefixes
@@ -396,7 +383,6 @@ def test_source_prefixes_strip_schemes_and_tolerate_missing_entries(tmp_path) ->
         "xbrl.fasb.org/us-gaap/2024/",
         "xbrl.sec.gov/dei/2024/",
     )
-    # An enabled source with no entry adds nothing.
     assert required_prefixes(_settings(config_dir=config, enabled_sources=("sec", "other"))) == (
         "xbrl.fasb.org/us-gaap/2024/",
         "xbrl.sec.gov/dei/2024/",
@@ -406,8 +392,6 @@ def test_source_prefixes_strip_schemes_and_tolerate_missing_entries(tmp_path) ->
         required_prefixes(_settings(config_dir=config))
 
 
-# Round 2 corrections
-
 
 def _sec_filing(cik: int) -> FilingRef:
     accession = f"{cik:010d}-24-000001"
@@ -415,8 +399,6 @@ def _sec_filing(cik: int) -> FilingRef:
 
 
 class _CompanyStore(_Control):
-    """Control double whose company lookups see what was stored so far."""
-
     async def known_company_ciks(self, ciks):
         return {company.cik for company in self.companies} & set(ciks)
 
@@ -463,12 +445,10 @@ def test_sec_daily_discovery_stores_companies_as_it_goes_across_retries(wiring) 
     with pytest.raises(TimeoutError) as failed:
         asyncio.run(discover(_daily_job()))
     assert is_retryable_exception(failed.value)
-    # Attempt 1: CIKs 1 and 2 are stored before the third request fails.
     assert len(http.urls) == 3 and [c.cik for c in control.companies] == [1, 2]
     assert control.jobs == []
 
     result = asyncio.run(discover(_daily_job()))
-    # Attempt 2 fetches only the CIK that wasn't stored: 4 requests in total.
     assert len(http.urls) == 4 and http.urls[-1].endswith("CIK0000000003.json")
     assert [c.cik for c in control.companies] == [1, 2, 3]
     assert result == {"filings_enqueued": 3, "companies_stored": 1}
@@ -551,7 +531,6 @@ def test_map_canonical_takes_fiscal_focus_from_the_registry(tmp_path) -> None:
     )
     assert adapter.focused == [filing.accession] and mapper.filing.fiscal_year == 2031
 
-    # SEC output is unchanged: the SEC adapter gives what the default path gave.
     def load(**kwargs):
         return asyncio.run(
             load_published_extraction(

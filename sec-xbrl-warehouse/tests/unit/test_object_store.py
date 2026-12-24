@@ -240,6 +240,5 @@ def test_s3_writes_skip_redundant_head_calls_when_put_returns_etag(
     source.write_bytes(b"def")
     stored_file = store.put_file(source, "b.bin")
     assert stored_file.etag == "fast-etag"
-    # Bucket verified once, and zero head_object round-trips on fresh keys.
     assert client.head_bucket_calls == 1
     assert client.head_object_calls == 0

@@ -1,5 +1,3 @@
-"""Independent verification tests for 16-disclosure-api."""
-
 from __future__ import annotations
 
 from decimal import Decimal
@@ -36,7 +34,6 @@ def client_for(warehouse, settings: Settings | None = None) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-# AC-4: injection-shaped and out-of-range values never reach the warehouse.
 @pytest.mark.parametrize(
     "path",
     [
@@ -58,7 +55,6 @@ def test_ac4_hostile_and_out_of_range_inputs_are_rejected(path: str) -> None:
     client.close()
 
 
-# AC-4: the text-only cap applies at exactly 100 rows.
 def test_ac4_include_text_cap_boundary() -> None:
     warehouse = RecordingWarehouse()
     client = client_for(warehouse)
@@ -67,7 +63,6 @@ def test_ac4_include_text_cap_boundary() -> None:
     client.close()
 
 
-# AC-5: the new routes sit behind the API key like every other data route.
 async def test_ac5_routes_require_the_api_key() -> None:
     key = "k" * 32
     app = create_app(Settings(_env_file=None, env="test", api_key=key))
@@ -88,7 +83,6 @@ _SEQUENCE = iter(range(500_000, 600_000))
 
 
 def fresh_accession() -> str:
-    """The ClickHouse fixture is session-scoped, so each test loads its own filing."""
     return f"0000320193-25-{next(_SEQUENCE):06d}"
 
 
@@ -104,7 +98,6 @@ def warehouse(clickhouse_settings):
         store.close()
 
 
-# AC-6: a re-extraction replaces what every endpoint returns; nothing from revision 1 leaks.
 @pytest.mark.integration
 def test_ac6_endpoints_follow_the_latest_revision(warehouse) -> None:
     accession = fresh_accession()
@@ -146,7 +139,6 @@ def test_ac6_endpoints_follow_the_latest_revision(warehouse) -> None:
         client.close()
 
 
-# AC-1/AC-2/AC-3: rows of one filing never appear under another; unknown filing is empty.
 @pytest.mark.integration
 def test_ac2_filings_are_isolated_and_unknown_filings_are_empty(warehouse) -> None:
     accession = fresh_accession()
@@ -168,7 +160,6 @@ def test_ac2_filings_are_isolated_and_unknown_filings_are_empty(warehouse) -> No
         client.close()
 
 
-# AC-2: multi-axis members keep segment-product order; eliminations and concept filter.
 @pytest.mark.integration
 def test_ac2_members_eliminations_and_concept_filter(warehouse) -> None:
     accession = fresh_accession()
@@ -208,7 +199,6 @@ def test_ac2_members_eliminations_and_concept_filter(warehouse) -> None:
         client.close()
 
 
-# AC-2/AC-3: limit and offset page through a stable order without overlap.
 @pytest.mark.integration
 def test_ac2_pagination_is_stable(warehouse) -> None:
     facts = [

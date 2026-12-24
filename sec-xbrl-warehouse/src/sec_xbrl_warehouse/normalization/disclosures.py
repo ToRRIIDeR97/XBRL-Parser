@@ -1,20 +1,3 @@
-"""Cover page and segment, product, and geographic breakdowns.
-
-Pure functions over an extraction bundle (derived data, rebuildable from silver):
-
-- `cover_page` reads the registrant's own non-dimensional dei facts. Shares
-  outstanding sums the class-of-stock members when no non-dimensional value exists.
-  Facts on any other axis, including co-registrants on `dei:LegalEntityAxis`, are
-  ignored. A missing fact gives `None`; with several values the first in document
-  order wins. Multi-security filers report `TradingSymbol`, `SecurityExchangeName`,
-  and `Security12bTitle` per security on the class-of-stock axis: every security is
-  kept in `securities`, and without a non-dimensional ticker/exchange both come from
-  one security (common stock first, else the first in document order).
-- `segment_rows` returns numeric facts whose dimensions are all on the allowlisted
-  breakdown axes, with member labels from the bundle's concepts (standard label,
-  else the member's local name without the `Member` suffix).
-"""
-
 from __future__ import annotations
 
 import re
@@ -35,7 +18,6 @@ from sec_xbrl_warehouse.mapping.namespaces import namespace_family
 from sec_xbrl_warehouse.normalization.facts import normalize_unit
 from sec_xbrl_warehouse.normalization.statements import STANDARD_LABEL_ROLE
 
-# Breakdown axes in label precedence order: (family, axis local name) -> kind.
 BREAKDOWN_AXES: dict[tuple[str, str], str] = {
     ("us-gaap", "StatementBusinessSegmentsAxis"): "segment",
     ("srt", "ProductOrServiceAxis"): "product",
@@ -44,8 +26,6 @@ BREAKDOWN_AXES: dict[tuple[str, str], str] = {
 }
 _KIND_ORDER = {kind: index for index, kind in enumerate(BREAKDOWN_AXES.values())}
 CLASS_OF_STOCK_AXIS = ("us-gaap", "StatementClassOfStockAxis")
-# srt:IntersegmentEliminationMember, srt:ConsolidationEliminationsMember, and
-# extension members named the same way.
 _ELIMINATION = re.compile(r"Eliminations?Member$", re.IGNORECASE)
 _SHARES = "EntityCommonStockSharesOutstanding"
 _SECURITY_FIELDS = ("Security12bTitle", "TradingSymbol", "SecurityExchangeName")
@@ -55,8 +35,6 @@ T = TypeVar("T")
 
 @dataclass(frozen=True, slots=True)
 class CoverSecurity:
-    """One registered security from class-of-stock dei facts."""
-
     member: str
     title: str | None = None
     trading_symbol: str | None = None
@@ -82,7 +60,7 @@ class CoverPage:
 
 @dataclass(frozen=True, slots=True)
 class SegmentMember:
-    axis: str  # breakdown kind: segment, product, geography, consolidation
+    axis: str
     qname: str
     label: str
 
@@ -104,7 +82,6 @@ class SegmentRow:
 
 
 def cover_page(bundle: XbrlExtractionBundle) -> CoverPage:
-    """The filing's cover page from its non-dimensional dei facts."""
     plain: dict[str, list[XbrlFact]] = defaultdict(list)
     classes: list[XbrlFact] = []
     per_security: dict[str, dict[str, str]] = {}
@@ -167,7 +144,6 @@ def cover_page(bundle: XbrlExtractionBundle) -> CoverPage:
 
 
 def segment_rows(bundle: XbrlExtractionBundle) -> tuple[SegmentRow, ...]:
-    """Numeric facts whose dimensions are all on allowlisted breakdown axes."""
     concepts = {(concept.namespace, concept.name): concept for concept in bundle.concepts}
     rows: list[SegmentRow] = []
     for fact in bundle.facts:
@@ -214,8 +190,6 @@ def segment_rows(bundle: XbrlExtractionBundle) -> tuple[SegmentRow, ...]:
     return tuple(rows)
 
 
-# --- helpers ----------------------------------------------------------------
-
 
 def _breakdown_kind(dimension: DimensionMember) -> str | None:
     family = namespace_family(dimension.axis_namespace)
@@ -236,12 +210,6 @@ def _only_class_of_stock(dimensions: tuple[DimensionMember, ...]) -> bool:
 def _primary_security(
     securities: tuple[CoverSecurity, ...], symbol: str | None
 ) -> CoverSecurity | None:
-    """The security the cover ticker/exchange describe.
-
-    The one matching a non-dimensional ticker, else common stock (member
-    `CommonStockMember` or a 12(b) title containing "common stock"), else the first
-    security with a ticker or exchange, in document order.
-    """
     listed = [item for item in securities if item.trading_symbol or item.exchange]
     if symbol is not None:
         return next((item for item in listed if item.trading_symbol == symbol), None)
@@ -258,7 +226,6 @@ def _primary_security(
 
 
 def _sum_classes(facts: list[XbrlFact]) -> tuple[Decimal | None, date | None]:
-    """Sum one value per share class at the latest instant reported for any class."""
     dated = [fact for fact in facts if fact.value_decimal is not None and fact.period_instant]
     if not dated:
         return None, None

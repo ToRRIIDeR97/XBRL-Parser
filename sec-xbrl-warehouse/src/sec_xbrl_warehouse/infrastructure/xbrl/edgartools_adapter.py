@@ -8,14 +8,6 @@ from sec_xbrl_warehouse.domain.models import FilingRef
 
 
 class EdgarToolsDiscoveryAdapter:
-    """Optional convenience adapter around EdgarTools.
-
-    This adapter must not become the canonical XBRL parser. Its role is developer
-    ergonomics: company/ticker lookup, filing discovery, and exploratory access.
-    Raw EDGAR URLs/accessions must still be recorded and Arelle remains the
-    full-fidelity extraction boundary.
-    """
-
     def discover_company_filings(
         self,
         identifier: str | int,
@@ -24,7 +16,6 @@ class EdgarToolsDiscoveryAdapter:
         filed_from: date | None = None,
         filed_to: date | None = None,
     ) -> tuple[FilingRef, ...]:
-        """Return normalized filing references for a ticker, CIK, or company."""
         company = self._company_lookup(identifier)
         filings: list[FilingRef] = []
         for filing in company.filings():
@@ -97,7 +88,6 @@ def _as_date(value: Any) -> date | None:
 
 
 def _dashed_accession(value: str) -> str | None:
-    """Normalize an accession to the dashed form ``0000000001-24-000001``."""
     import re
 
     cleaned = value.strip()

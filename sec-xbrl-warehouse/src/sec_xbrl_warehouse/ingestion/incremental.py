@@ -55,18 +55,14 @@ FiscalFocus = Callable[
 def sec_fiscal_focus(
     bundle: XbrlExtractionBundle,
 ) -> tuple[XbrlExtractionBundle, Sequence[ValidationIssue]]:
-    """Default fiscal focus: the SEC dei facts (`derive_fiscal_focus`)."""
     filing, issues = derive_fiscal_focus(bundle)
     return bundle.model_copy(update={"filing": filing}), issues
 
 
-# Silver entities older completed jobs may lack.
 _ENTITIES_ADDED_LATER = frozenset({"roles", "statement_lines", "cover_pages", "segment_facts"})
 
 
 class IncrementalFilingIngestor:
-    """Restartable, silver-first ingestion of an immutable extraction revision."""
-
     def __init__(
         self,
         control: ControlRepository,
@@ -89,16 +85,12 @@ class IncrementalFilingIngestor:
         self.settings = settings or Settings()
         self.object_store = object_store
         self.mapper = mapper
-        # Online Arelle may fetch taxonomies from SEC hosts; hold the SEC egress
-        # lock first so those requests count as this process's SEC traffic.
         self.ensure_sec_egress = ensure_sec_egress
-        # Filing fiscal fields per source (`SourceRegistry.fiscal_focus`); SEC dei by default.
         self.fiscal_focus = fiscal_focus or sec_fiscal_focus
 
     async def ingest(
         self, filing: FilingRef, *, extraction_revision: int = 1, job_id: UUID | None = None
     ) -> dict[str, Any]:
-        """Legacy one-job path (`ingest_filing`): `fetch` then `parse`."""
         self._check_arguments(extraction_revision, job_id)
         completed = await self._completed(job_id)
         if completed is not None:
@@ -118,11 +110,6 @@ class IncrementalFilingIngestor:
         job_id: UUID | None = None,
         extraction_revision: int | None = None,
     ) -> FilingPackageManifest:
-        """Download the filing package (SEC) and store it as one archive.
-
-        Records the package and manifest pointers on the filing row so a later
-        `parse` can find them. A resumed job reuses its saved package checkpoint.
-        """
         self.settings.ensure_directories()
         await _upsert_discovered_filing(self.control, filing)
         try:
@@ -133,7 +120,6 @@ class IncrementalFilingIngestor:
                 else await self.package_store.download_package(filing)
             )
             if not manifest.package_object_key:
-                # A manifest cached before archive-only bronze: archive it now.
                 with tempfile.TemporaryDirectory(
                     prefix="filing-", dir=self.settings.temp_dir
                 ) as directory:
@@ -161,13 +147,6 @@ class IncrementalFilingIngestor:
         job_id: UUID | None = None,
         manifest: FilingPackageManifest | None = None,
     ) -> dict[str, Any]:
-        """Extract, validate, write, and publish a fetched filing; never downloads.
-
-        The package comes from `manifest`, the job's saved package checkpoint, or
-        the filing's stored manifest (`control.get_filing_manifest`). Without one
-        it raises a permanent `ArtifactIntegrityError`. Online Arelle may still
-        resolve taxonomies from SEC hosts; it then takes the SEC egress lock first.
-        """
         self._check_arguments(extraction_revision, job_id)
         completed = await self._completed(job_id)
         if completed is not None:
@@ -198,7 +177,6 @@ class IncrementalFilingIngestor:
                 staging = Path(directory)
                 extracted = await self._checkpoint(job_id, "extract")
                 if extracted and self.object_store is not None:
-                    # Plain `.json` (legacy) or `.json.zst`; `read_bundle` detects which.
                     path = staging / "extraction.json"
                     stored = await asyncio.to_thread(
                         self.object_store.get_file,
@@ -223,8 +201,6 @@ class IncrementalFilingIngestor:
                     await self._save(job_id, "package", manifest.model_dump(mode="json"))
                     if self.ensure_sec_egress is not None and not self.settings.arelle_offline:
                         await self.ensure_sec_egress()
-                    # An extractor that can write the checkpoint file itself (Arelle)
-                    # serializes the bundle once; it is uploaded below as written.
                     checkpoint_path = staging / "extraction.json.zst"
                     extra = (
                         {"checkpoint_path": checkpoint_path}
@@ -255,7 +231,6 @@ class IncrementalFilingIngestor:
                     }.items():
                         ROWS_PARSED.labels(source="arelle", table=entity).inc(count)
                     if self.object_store is not None:
-                        # zstd-compressed; the checksum is of the stored object.
                         path = checkpoint_path
                         if not path.is_file():
                             await asyncio.to_thread(
@@ -268,10 +243,6 @@ class IncrementalFilingIngestor:
                         )
                         await self._save(job_id, "extract", {"object_key": key, "sha256": checksum})
 
-                # Filing-level fiscal fields come from the source adapter (SEC: the
-                # bundle's dei facts). This runs on fresh and checkpointed extractions
-                # alike, so replay derives the same values; the saved extraction stays
-                # as extracted.
                 focused, fiscal_issues = self.fiscal_focus(bundle)
                 bundle = focused.model_copy(
                     update={"validation_issues": (*focused.validation_issues, *fiscal_issues)}
@@ -279,8 +250,6 @@ class IncrementalFilingIngestor:
                 filing = bundle.filing
                 await self.control.upsert_filing(filing)
                 if await self._checkpoint(job_id, "validation") is None:
-                    # Repeated diagnostics are stored once per group; the reject
-                    # decision below still sees every individual issue.
                     await self.control.record_validation_issues(
                         group_issues(
                             bundle.validation_issues, extraction_revision=extraction_revision
@@ -336,8 +305,6 @@ class IncrementalFilingIngestor:
                 await self._cleanup_source(job_id, result)
                 return result
         except EgressBusyError:
-            # A deferral, not a failure: the worker reschedules the job, so record no
-            # diagnostics here (they would repeat on every deferral).
             raise
         except Exception as exc:
             await self._record_failure(accession, exc, extraction_revision)
@@ -354,7 +321,6 @@ class IncrementalFilingIngestor:
             raise ValueError("Checkpointed extraction requires object storage")
 
     async def _completed(self, job_id: UUID | None) -> dict[str, Any] | None:
-        """A completed job's result, after verifying its silver checkpoints."""
         completed = await self._checkpoint(job_id, "complete")
         if completed is None or self.object_store is None:
             return None
@@ -363,7 +329,7 @@ class IncrementalFilingIngestor:
             checkpoint = await self._checkpoint(job_id, f"silver:{entity}")
             if checkpoint is None:
                 if entity in _ENTITIES_ADDED_LATER:
-                    continue  # completed before the derived entities existed
+                    continue
                 raise XbrlExtractionError("Completed filing has no silver checkpoint")
             await asyncio.to_thread(
                 verify_checkpoint_objects, checkpoint, self.object_store, self.settings
@@ -457,8 +423,6 @@ class IncrementalFilingIngestor:
                 partition_values={},
             )
             if entity == "concepts":
-                # Standard concepts are stored once per taxonomy version and shared
-                # by every filing that loads it; the checkpoint lists those objects.
                 objects += await asyncio.to_thread(self._write_shared_concepts, bundle)
             count = len(xbrl_entity_records(bundle, entity))
             ROWS_WRITTEN.labels(storage="parquet", table=entity).inc(count)
@@ -474,7 +438,6 @@ class IncrementalFilingIngestor:
         saved = await self._checkpoint(job_id, "gold")
         if saved is not None:
             return {key: int(value) for key, value in saved.items()}
-        # Inserts are replay-safe; publication is a separate, last-written marker.
         counts = await asyncio.to_thread(self.warehouse.insert_xbrl_bundle, bundle)
         await self._save(job_id, "gold", counts)
         return counts
@@ -490,7 +453,6 @@ class IncrementalFilingIngestor:
         return tuple(objects)
 
     async def reconcile(self, accession: str, cik: int | None = None) -> dict[str, Any]:
-        # ponytail: comparison holds one bounded filing; stream/partition if this ceiling is reached.
         params: dict[str, Any] = {
             "accession": accession,
             "cik": cik,
@@ -501,9 +463,6 @@ class IncrementalFilingIngestor:
             max_result_bytes = %(max_bytes)s, result_overflow_mode = 'throw',
             max_execution_time = 60, max_memory_usage = 536870912
         """
-        # The `v_sec_*_latest` views apply an outer WHERE after their LIMIT BY, so a
-        # filter on them reads the whole table. These queries filter first (adsh is a
-        # LIMIT BY key, so the result is the same) and join only the filing's dimensions.
         bulk_numeric = await asyncio.to_thread(
             self.warehouse.query,
             """
@@ -567,12 +526,6 @@ class IncrementalFilingIngestor:
 
 
 async def _upsert_discovered_filing(control: ControlRepository, filing: FilingRef) -> None:
-    """Upsert discovery metadata without erasing fiscal fields an extraction stored.
-
-    Repositories whose `upsert_filing` lacks the `keep_derived` keyword (test
-    doubles, older adapters) get a plain upsert; the post-extraction upsert
-    rewrites the derived fields either way.
-    """
     parameters = inspect.signature(control.upsert_filing).parameters.values()
     if any(
         parameter.name == "keep_derived" or parameter.kind is inspect.Parameter.VAR_KEYWORD

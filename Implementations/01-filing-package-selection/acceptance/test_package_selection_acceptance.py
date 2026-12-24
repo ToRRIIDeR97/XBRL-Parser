@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 01-filing-package-selection."""
-
 from __future__ import annotations
 
 import asyncio
@@ -42,8 +40,6 @@ def _index(*names: str) -> dict[str, object]:
 
 
 class _Http:
-    """Serves fixed bytes per file name and records download concurrency."""
-
     def __init__(self, files: dict[str, bytes], delay: float = 0.0) -> None:
         self.files = files
         self.delay = delay
@@ -75,7 +71,6 @@ def _settings(tmp_path: Path, **updates: object) -> Settings:
     )
 
 
-# AC-1
 def test_ac1_selection_keeps_xbrl_inputs_and_drops_rendered_and_exhibit_files() -> None:
     payload = _index(
         "example-20251231.htm",
@@ -111,7 +106,6 @@ def test_ac1_selection_keeps_xbrl_inputs_and_drops_rendered_and_exhibit_files() 
     }
 
 
-# AC-3
 @pytest.mark.arelle
 def test_ac3_inline_document_set_excludes_exhibits_and_rendered_pages(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import ArelleExtractor
@@ -135,7 +129,6 @@ def test_ac3_inline_document_set_excludes_exhibits_and_rendered_pages(tmp_path: 
     assert values["CompanyName"].value_text == "Example Corp"
 
 
-# AC-4
 async def test_ac4_xbrl_zip_fallback_when_index_lacks_xbrl_inputs(tmp_path: Path) -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -160,7 +153,6 @@ async def test_ac4_xbrl_zip_fallback_when_index_lacks_xbrl_inputs(tmp_path: Path
     assert entrypoint.name == "example-20251231.xml"
 
 
-# AC-5
 async def test_ac5_downloads_run_concurrently_within_budget_and_order_is_stable(
     tmp_path: Path,
 ) -> None:

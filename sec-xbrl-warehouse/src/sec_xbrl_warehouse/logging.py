@@ -6,12 +6,11 @@ from typing import Any
 
 try:
     import structlog
-except ModuleNotFoundError:  # Allows lightweight parser/unit-test use before full install.
+except ModuleNotFoundError:
     structlog = None  # type: ignore[assignment]
 
 
 def configure_logging(level: str = "INFO", json_logs: bool = True) -> None:
-    """Configure stdlib logging and structlog once per process."""
     logging.basicConfig(
         format="%(message)s",
         stream=sys.stdout,
@@ -41,8 +40,6 @@ def configure_logging(level: str = "INFO", json_logs: bool = True) -> None:
 
 
 class _StdlibLoggerAdapter:
-    """Accept structlog-style keyword fields when structlog is unavailable."""
-
     def __init__(self, logger: logging.Logger) -> None:
         self.logger = logger
 

@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 20-edinet-dart-sources."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -57,7 +55,6 @@ def dart(tmp_path, fake, **values):
     return DartSourceAdapter(config, http, store, EntityKeys()), store
 
 
-# AC-1: EDINET discovery reads one document list per day and keeps XBRL periodic reports.
 async def test_ac1_edinet_discovery(tmp_path) -> None:
     fake = FakeEdinet(
         {
@@ -79,7 +76,6 @@ async def test_ac1_edinet_discovery(tmp_path) -> None:
     assert all(r.url.params["type"] == "2" for r in fake.requests)
 
 
-# AC-2: the EDINET package keeps the public-document instance as its entrypoint.
 async def test_ac2_edinet_download(tmp_path) -> None:
     fake = FakeEdinet({"2024-06-25": [edinet_doc("S100TR7I")]}, {"S100TR7I": edinet_package("S100TR7I")})
     adapter, store = edinet(tmp_path, fake)
@@ -92,7 +88,6 @@ async def test_ac2_edinet_download(tmp_path) -> None:
     assert download.url.path == "/api/v2/documents/S100TR7I" and download.url.params["type"] == "1"
 
 
-# AC-3: API keys never leave the request: not in filings, manifests, object keys or errors.
 async def test_ac3_keys_stay_secret(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import SourceAccessError
 
@@ -110,7 +105,6 @@ async def test_ac3_keys_stay_secret(tmp_path) -> None:
     assert EDINET_KEY not in str(raised.value)
 
 
-# AC-4: DART discovery maps periodic reports to report codes and amendment flags.
 async def test_ac4_dart_discovery(tmp_path) -> None:
     fake = FakeDart(
         [[
@@ -133,7 +127,6 @@ async def test_ac4_dart_discovery(tmp_path) -> None:
     assert sent.url.params["pblntf_ty"] == "A"
 
 
-# AC-4: no data is an empty result; the daily limit is a retryable deferral.
 async def test_ac4_dart_status_codes(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import SourceRateLimited
     from sec_xbrl_warehouse.worker import is_retryable_exception
@@ -146,7 +139,6 @@ async def test_ac4_dart_status_codes(tmp_path) -> None:
     assert is_retryable_exception(raised.value)
 
 
-# AC-5: DART downloads the original XBRL zip for the report.
 async def test_ac5_dart_download(tmp_path) -> None:
     fake = FakeDart([[dart_item("20240312000736", "사업보고서 (2023.12)")]], {"20240312000736": dart_package()})
     adapter, store = dart(tmp_path, fake)
@@ -158,7 +150,6 @@ async def test_ac5_dart_download(tmp_path) -> None:
     assert DART_KEY not in manifest.model_dump_json()
 
 
-# AC-6: fiscal fields: EDINET from jpdei facts (doc type fallback), DART from the report code.
 def test_ac6_fiscal_focus_fallbacks(tmp_path) -> None:
     from sec_xbrl_warehouse.domain.models import FilingRef
     from sec_xbrl_warehouse.domain.xbrl import XbrlDocumentMetadata, XbrlExtractionBundle
@@ -181,7 +172,6 @@ def test_ac6_fiscal_focus_fallbacks(tmp_path) -> None:
     assert (enriched.filing.fiscal_year, enriched.filing.fiscal_period) == (2024, "Q1")
 
 
-# AC-7: each source talks only to its own API host.
 def test_ac7_policies() -> None:
     from sec_xbrl_warehouse.sources.dart import DART_POLICY
     from sec_xbrl_warehouse.sources.edinet import EDINET_POLICY

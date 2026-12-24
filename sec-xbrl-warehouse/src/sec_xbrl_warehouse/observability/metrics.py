@@ -77,12 +77,6 @@ DISK_RESERVE_BYTES = Gauge("xbrl_disk_reserve_bytes", "Required free bytes befor
 
 
 class QueueCollector(Collector):
-    """Scrape-time queue gauges from `ControlRepository.queue_snapshot()`.
-
-    `snapshot` is called on each scrape (it may raise or time out); the
-    collector then reports `xbrl_queue_snapshot_up 0` instead of stale values.
-    """
-
     def __init__(self, snapshot: Callable[[], QueueSnapshot]) -> None:
         self.snapshot = snapshot
 
@@ -117,8 +111,6 @@ def snapshot_on_loop(
     *,
     timeout: float,
 ) -> Callable[[], QueueSnapshot]:
-    """Run `snapshot()` on `loop` from another thread, cancelling it on timeout or error."""
-
     def run() -> QueueSnapshot:
         async def call() -> QueueSnapshot:
             return await snapshot()
@@ -127,7 +119,7 @@ def snapshot_on_loop(
         try:
             return future.result(timeout=timeout)
         except BaseException:
-            future.cancel()  # don't leave a slow snapshot running on the worker loop
+            future.cancel()
             raise
 
     return run

@@ -1,8 +1,3 @@
--- One row per (raw fact, metric, extraction revision): the sort key leaves out the
--- mapping, so a remap's row replaces the older mapping's row on merge
--- (ReplacingMergeTree keeps the highest mapping_version), the same row readers
--- pick with `ORDER BY mapping_version DESC LIMIT 1 BY`. Mapping history stays in
--- PostgreSQL `concept_mappings`.
 CREATE TABLE IF NOT EXISTS {{database}}.canonical_facts
 (
     canonical_fact_id FixedString(32),

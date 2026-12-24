@@ -25,10 +25,10 @@ class _Warehouse:
             return [{"accession": A, "revision": 3}, {"accession": B, "revision": 2}]
         if "FROM xbrl_facts " in sql:
             return [
-                {"accession": A, "revision": 1, "n": 10},  # superseded, saved: retired
-                {"accession": A, "revision": 3, "n": 12},  # published: kept
-                {"accession": B, "revision": 1, "n": 5},  # superseded, not saved: kept
-                {"accession": B, "revision": 4, "n": 7},  # unpublished: kept
+                {"accession": A, "revision": 1, "n": 10},
+                {"accession": A, "revision": 3, "n": 12},
+                {"accession": B, "revision": 1, "n": 5},
+                {"accession": B, "revision": 4, "n": 7},
             ]
         return []
 
@@ -335,7 +335,6 @@ async def test_evict_and_rehydrate_company_from_object_store(tmp_path: Path) -> 
     assert any(f"DELETE WHERE accession IN ('{A}')" in cmd for cmd in warehouse.commands)
     assert not any(B in cmd for cmd in warehouse.commands)
 
-    # Simulate A evicted from ClickHouse, then rehydrate from object storage.
     warehouse.published = []
 
     class _Control:

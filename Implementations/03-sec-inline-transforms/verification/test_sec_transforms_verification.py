@@ -1,5 +1,3 @@
-"""Independent verification tests for 03-sec-inline-transforms."""
-
 from __future__ import annotations
 
 import shutil
@@ -53,14 +51,12 @@ def bundle(tmp_path_factory: pytest.TempPathFactory) -> XbrlExtractionBundle:
     return _extract(tmp_path_factory.mktemp("verify"), _settings())
 
 
-# AC-1 additional transform: country names map to ISO codes.
 def test_ac1_country_name_transform(bundle: XbrlExtractionBundle) -> None:
     fact = next(fact for fact in bundle.facts if fact.concept_name == "CountryOfIncorporation")
     assert fact.value_text == "CA"
     assert fact.raw_value == "Canada"
 
 
-# AC-4: a failed transform never stores the sentinel as data and is still reported.
 def test_ac4_unknown_sec_transform_is_reported_not_stored_as_value(
     bundle: XbrlExtractionBundle,
 ) -> None:
@@ -75,14 +71,12 @@ def test_ac4_unknown_sec_transform_is_reported_not_stored_as_value(
     )
 
 
-# AC-5: SEC transforms load by default; operators don't have to configure plugin paths.
 def test_ac5_transforms_do_not_depend_on_operator_plugin_setting(tmp_path: Path) -> None:
     bundle = _extract(tmp_path, _settings(arelle_plugin_paths=""))
     state = next(fact for fact in bundle.facts if fact.concept_name == "StateOfIncorporation")
     assert state.value_text == "CA"
 
 
-# AC-6: provenance records the transform registry that produced the values.
 def test_ac6_extraction_metadata_names_transform_registry(bundle: XbrlExtractionBundle) -> None:
     registries = bundle.metadata.provenance.get("transform_registries")
     assert registries, "provenance must list the loaded transform registries"

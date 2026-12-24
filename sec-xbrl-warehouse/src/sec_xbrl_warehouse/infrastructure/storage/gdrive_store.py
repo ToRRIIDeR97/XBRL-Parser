@@ -85,7 +85,6 @@ def _write_bounded_stream(
     expected_sha256: str | None = None,
     secondary_sha256: str | None = None,
 ) -> tuple[int, str]:
-    """Stream bytes into a temp file with hard byte limits and atomic replace."""
     if max_bytes is not None and max_bytes < 0:
         raise ValueError("max_bytes must be non-negative")
     if expected_length is not None:
@@ -126,7 +125,6 @@ def _write_bounded_stream(
 
 
 def _sign_rs256(private_key_pem: str, payload: bytes) -> bytes:
-    """Sign JWT bytes with RS256 using cryptography (lazy import for optional SA mode)."""
     try:
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -146,8 +144,6 @@ def _b64url(data: bytes) -> str:
 
 
 class _GoogleDriveAuth:
-    """Bearer token provider for OAuth2 refresh tokens or service-account JSON."""
-
     def __init__(self, settings: Settings, client: httpx.Client) -> None:
         self._client = client
         self._lock = threading.Lock()
@@ -249,14 +245,6 @@ class _GoogleDriveAuth:
 
 
 class GoogleDriveObjectStore:
-    """Native Google Drive API v3 immutable object store adapter.
-
-    Stores objects flat inside `XBRL_GDRIVE_ROOT_FOLDER_ID` (preventing Drive
-    folder-tree explosion) and indexes each object by `appProperties.object_key_sha256`
-    plus the exact key in `description`. Uses Drive's server-computed `sha256Checksum`
-    for integrity checks and moves deleted files to Drive Trash (30-day recovery).
-    """
-
     def __init__(
         self,
         settings: Settings,
@@ -432,7 +420,6 @@ class GoogleDriveObjectStore:
         self._cache_evict(normalized)
 
     def list_objects(self, prefix: str = "") -> Iterator[tuple[str, int]]:
-        """Yield `(key, size_bytes)` for every active object under `prefix`, in key order."""
         normalized_prefix = prefix.lstrip("/")
         results: dict[str, int] = {}
         page_token: str | None = None
@@ -540,7 +527,6 @@ class GoogleDriveObjectStore:
             "object_key_sha256": key_digest,
             "sha256": sha256,
         }
-        # Google Drive limits each appProperties entry to 124 UTF-8 bytes (key + value).
         for prop_key, prop_val in metadata.items():
             safe_key = f"m_{prop_key}"
             if len(safe_key.encode("utf-8")) + len(str(prop_val).encode("utf-8")) <= 120:
@@ -701,7 +687,6 @@ class GoogleDriveObjectStore:
         return entry
 
     def _dedupe_after_write(self, written: _DriveEntry) -> _DriveEntry:
-        """Detect concurrent writes to the same key (Drive allows duplicate names)."""
         matches = self._query_key_entries(written.key)
         if len(matches) <= 1:
             return written

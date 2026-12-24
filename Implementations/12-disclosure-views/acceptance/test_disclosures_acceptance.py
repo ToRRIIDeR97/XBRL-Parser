@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 12-disclosure-views."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -12,7 +10,6 @@ from sec_xbrl_warehouse.domain.enums import FactValueKind
 T = FactValueKind.TEXT
 
 
-# AC-1
 def test_ac1_cover_page_from_dei_facts() -> None:
     from sec_xbrl_warehouse.normalization.disclosures import cover_page
 
@@ -44,7 +41,6 @@ def test_ac1_cover_page_from_dei_facts() -> None:
     assert page.public_float == Decimal(3_247_000_000_000)
 
 
-# AC-2
 def test_ac2_segment_and_geographic_rows_with_member_labels() -> None:
     from sec_xbrl_warehouse.normalization.disclosures import segment_rows
 
@@ -58,7 +54,6 @@ def test_ac2_segment_and_geographic_rows_with_member_labels() -> None:
                 fact(GAAP, "RevenueFromContractWithCustomerExcludingAssessedTax", 151_000,
                      dims=(dim(*GEOGRAPHY, "http://xbrl.sec.gov/country/2025", "USMember"),)),
             ],
-            # USMember has no label in the bundle: the label falls back to the member name.
             concepts=[concept(EXT, "AmericasSegmentMember", "Americas")],
         )
     )

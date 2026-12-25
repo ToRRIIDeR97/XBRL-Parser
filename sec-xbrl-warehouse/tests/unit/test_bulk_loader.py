@@ -184,3 +184,64 @@ def test_replay_rejects_changed_boundaries_and_unverified_legacy(legacy):
         )
     assert warehouse.inserted == previous
     assert len(control.checkpoints) == 1
+
+
+def test_enriched_row_hashes_match_stdlib_encoding() -> None:
+    from sec_xbrl_warehouse.infrastructure.storage.hashing import stable_json_hash
+    from sec_xbrl_warehouse.ingestion.sec_tsv import SEC_HEADERS, coerce_sec_rows
+
+    rows = [
+        {
+            "adsh": "0000320193-25-000079",
+            "tag": 'Tag"quote\\é\n',
+            "version": "us-gaap/2025",
+            "ddate": "20250927",
+            "qtrs": "4",
+            "uom": "USD",
+            "dimh": "0" * 32,
+            "iprx": "1",
+            "value": "1000.25",
+            "footnote": "note é",
+            "footlen": "6",
+            "dimn": "1",
+            "coreg": "x",
+            "durp": "365.0",
+            "datp": "1.0",
+            "dcml": "-3",
+        },
+        {
+            "adsh": "0000320193-25-000079",
+            "tag": "Tag2",
+            "version": "us-gaap/2025",
+            "ddate": "20250927",
+            "qtrs": "4",
+            "uom": "USD",
+            "dimh": "a" * 32,
+            "iprx": "1",
+            "value": "0.00001",
+            "footnote": None,
+            "footlen": "0",
+            "dimn": "0",
+            "coreg": None,
+            "durp": "0.00001",
+            "datp": "NaN",
+            "dcml": "-3",
+        },
+    ]
+    schema = pa.schema(
+        [pa.field(name, pa.string(), nullable=True) for name in SEC_HEADERS[SecTable.NUM]]
+    )
+    batch = pa.RecordBatch.from_pylist(rows, schema=schema).replace_schema_metadata(
+        {"source_start_line": "2"}
+    )
+    enriched = enrich_sec_batch(
+        SecTable.NUM,
+        batch,
+        artifact_id="a",
+        source_period="2025Q4",
+        source_revision=1,
+        sub_lookup={},
+    )
+    typed = coerce_sec_rows(SecTable.NUM, rows, start_line=2)
+    for output, coerced in zip(enriched.to_pylist(), typed, strict=True):
+        assert output["_row_hash"] == stable_json_hash({"table": SecTable.NUM.value, **coerced})

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sqlite3
 import tempfile
 import traceback
 import zipfile
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -18,11 +20,23 @@ from sec_xbrl_warehouse.domain.enums import SEC_TABLE_LOAD_ORDER, ArtifactState,
 from sec_xbrl_warehouse.domain.models import LoadStats, SourceArtifactRef, ValidationIssue
 from sec_xbrl_warehouse.domain.ports import BatchWriter, ControlRepository, ObjectStore, Warehouse
 from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError, DataQualityError, SchemaDriftError
-from sec_xbrl_warehouse.infrastructure.storage.arrow_schemas import sec_warehouse_schema
-from sec_xbrl_warehouse.infrastructure.storage.hashing import sha256_file, stable_json_hash
+from sec_xbrl_warehouse.infrastructure.storage.arrow_schemas import (
+    sec_typed_schema,
+    sec_warehouse_schema,
+)
+from sec_xbrl_warehouse.infrastructure.storage.hashing import (
+    fast_json_hash,
+    sha256_file,
+    stable_json_hash,
+)
 from sec_xbrl_warehouse.infrastructure.storage.parquet import verify_checkpoint_objects
 from sec_xbrl_warehouse.ingestion.bulk_downloader import validate_zip_integrity
-from sec_xbrl_warehouse.ingestion.sec_tsv import SEC_HEADERS, SecTsvBatchReader, bounded_tsv_lines
+from sec_xbrl_warehouse.ingestion.sec_tsv import (
+    SEC_HEADERS,
+    SecTsvBatchReader,
+    bounded_tsv_lines,
+    coerce_sec_rows,
+)
 from sec_xbrl_warehouse.observability.metrics import (
     ROWS_PARSED,
     ROWS_WRITTEN,
@@ -192,15 +206,11 @@ class BulkArtifactLoader:
         lookup = _SubLookup()
         try:
             for batch in self.reader.iter_batches(local_zip, SecTable.SUB):
-                # Coerce to the typed SUB contract so denormalized values carry
-                # the right Arrow types (cik as int, filed as date, ...).
-                from sec_xbrl_warehouse.ingestion.sec_tsv import coerce_sec_batch
-
-                typed_rows = coerce_sec_batch(
+                typed_rows = coerce_sec_rows(
                     SecTable.SUB,
                     batch.to_pylist(),
                     start_line=int(batch.schema.metadata.get(b"source_start_line", b"2")),
-                ).to_pylist()
+                )
                 lookup.add(typed_rows)
             lookup.commit()
             return lookup
@@ -233,6 +243,7 @@ class BulkArtifactLoader:
             checkpoint = (
                 await self.control.get_checkpoint(job_id, "bulk_batch", key) if job_id else None
             )
+            raw_rows = await asyncio.to_thread(batch.to_pylist)
             identity = {
                 "version": 1,
                 "parser": self.parser_identity,
@@ -243,7 +254,7 @@ class BulkArtifactLoader:
                 .get(b"source_start_line", b"")
                 .decode(),
                 "schema": str(sec_warehouse_schema(table)),
-                "content": stable_json_hash(batch.to_pylist()),
+                "content": fast_json_hash(raw_rows),
             }
             if checkpoint is not None and (
                 checkpoint.get("identity") != identity or checkpoint.get("rows") != batch.num_rows
@@ -265,7 +276,7 @@ class BulkArtifactLoader:
                     batch_lookup = (
                         await asyncio.to_thread(
                             sub_lookup.select,
-                            set(filter(None, batch.column("adsh").to_pylist()))
+                            {row["adsh"] for row in raw_rows if row.get("adsh")}
                             if "adsh" in batch.schema.names
                             else set(),
                         )
@@ -281,6 +292,7 @@ class BulkArtifactLoader:
                         source_revision=artifact.revision,
                         sub_lookup=batch_lookup,
                         ingested_at=artifact.created_at,
+                        rows=raw_rows,
                     )
                     ROWS_PARSED.labels(source="bulk", table=table.value).inc(enriched.num_rows)
                     prefix = f"silver/sec/fsnds/{table.value}/artifact={artifact.id}/revision={artifact.revision}/batch={index}"
@@ -324,6 +336,14 @@ class BulkArtifactLoader:
         }
 
 
+@lru_cache(maxsize=8)
+def _hash_field_kinds(table: SecTable) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    schema = sec_typed_schema(table)
+    timestamps = tuple(field.name for field in schema if pa.types.is_timestamp(field.type))
+    floats = tuple(field.name for field in schema if pa.types.is_floating(field.type))
+    return timestamps, floats
+
+
 def enrich_sec_batch(
     table: SecTable,
     batch: pa.RecordBatch | pa.Table,
@@ -333,6 +353,7 @@ def enrich_sec_batch(
     source_revision: int,
     sub_lookup: dict[str, dict[str, Any]] | None = None,
     ingested_at: datetime | None = None,
+    rows: list[dict[str, Any]] | None = None,
 ) -> pa.RecordBatch:
     """Enrich a typed batch into the exact `sec_warehouse_schema` contract.
 
@@ -341,50 +362,65 @@ def enrich_sec_batch(
     """
     target = sec_warehouse_schema(table)
     typed = batch if isinstance(batch, pa.RecordBatch) else batch.to_batches()[0]
-    rows = typed.to_pylist()
-    lookup = sub_lookup or {}
-
-    # Raw reader batches are string-typed; coerce to the typed contract so
-    # dates/ints/decimals have Arrow-native Python values before enrichment.
-    if not any(
-        not isinstance(value, str) for row in rows for value in row.values() if value is not None
-    ):
-        from sec_xbrl_warehouse.ingestion.sec_tsv import coerce_sec_batch
-
-        metadata = typed.schema.metadata or {}
+    metadata = typed.schema.metadata or {}
+    input_rows = rows if rows is not None else typed.to_pylist()
+    if all(field.type == pa.string() for field in typed.schema):
         start_line = int(metadata.get(b"source_start_line", b"2"))
-        typed = coerce_sec_batch(table, rows, start_line=start_line)
-        rows = typed.to_pylist()
-
+        input_rows = coerce_sec_rows(table, input_rows, start_line=start_line)
+        input_names = set(sec_typed_schema(table).names)
+    else:
+        input_names = set(typed.schema.names)
+    lookup = sub_lookup or {}
+    derived = _SUB_DERIVED.get(table, ())
+    derived_absent = tuple(name for name in derived if name not in input_names)
+    stamp = ingested_at or datetime.now(UTC)
+    lineage = {"_artifact_id", "_source_period", "_source_revision", "_row_hash", "_ingested_at"}
+    missing = [
+        name
+        for name in target.names
+        if name not in input_names and name not in derived and name not in lineage
+    ]
+    filtered_hash = any(name.startswith("_") for name in input_names)
+    timestamp_fields, float_fields = _hash_field_kinds(table)
     enriched_rows: list[dict[str, Any]] = []
-    for row in rows:
-        enriched: dict[str, Any] = {field.name: None for field in target}
-        for field in target:
-            name = field.name
-            if name in row:
-                enriched[name] = row[name]
-            elif name in _SUB_DERIVED.get(table, ()):
-                sub = lookup.get(str(row.get("adsh")))
-                enriched[name] = sub.get(name) if sub else None
-            elif name == "_artifact_id":
-                enriched[name] = artifact_id
-            elif name == "_source_period":
-                enriched[name] = source_period
-            elif name == "_source_revision":
-                enriched[name] = source_revision
-            elif name == "_row_hash":
-                enriched[name] = stable_json_hash(
-                    _row_payload(table, {k: v for k, v in row.items() if not k.startswith("_")})
-                )
-            elif name == "_ingested_at":
-                enriched[name] = ingested_at or datetime.now(UTC)
-        enriched_rows.append(enriched)
+    for row in input_rows:
+        if filtered_hash:
+            payload = {
+                "table": table.value,
+                **{key: value for key, value in row.items() if not key.startswith("_")},
+            }
+        else:
+            payload = {"table": table.value, **row}
+        for name in timestamp_fields:
+            value = payload.get(name)
+            if value is not None:
+                payload[name] = str(value)
+        safe_hash = True
+        for name in float_fields:
+            value = payload.get(name)
+            if (
+                value is not None
+                and value != 0.0
+                and (not math.isfinite(value) or abs(value) < 1e-4)
+            ):
+                safe_hash = False
+                break
+        row_hash = fast_json_hash(payload) if safe_hash else stable_json_hash(payload)
+        if derived_absent:
+            sub = lookup.get(str(row.get("adsh")))
+            for name in derived_absent:
+                row[name] = sub.get(name) if sub is not None else None
+        if missing:
+            for name in missing:
+                row.setdefault(name, None)
+        row["_artifact_id"] = artifact_id
+        row["_source_period"] = source_period
+        row["_source_revision"] = source_revision
+        row["_row_hash"] = row_hash
+        row["_ingested_at"] = stamp
+        enriched_rows.append(row)
 
     return pa.RecordBatch.from_pylist(enriched_rows, schema=target)
-
-
-def _row_payload(table: SecTable, row: dict[str, Any]) -> dict[str, Any]:
-    return {"table": table.value, **row}
 
 
 class _SubLookup:
@@ -396,6 +432,9 @@ class _SubLookup:
         ) as handle:
             self.path = Path(handle.name)
         self.connection = sqlite3.connect(self.path, check_same_thread=False)
+        self.connection.execute("PRAGMA journal_mode = OFF")
+        self.connection.execute("PRAGMA synchronous = OFF")
+        self.connection.execute("PRAGMA temp_store = MEMORY")
         self.connection.execute(
             "CREATE TABLE sub (adsh TEXT PRIMARY KEY, cik INTEGER, filed TEXT, "
             "form TEXT, fy INTEGER, fp TEXT)"

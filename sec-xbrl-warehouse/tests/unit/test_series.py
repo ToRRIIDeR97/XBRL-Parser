@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sec_xbrl_warehouse.normalization.series import MetricObservation, build_series
-from sec_xbrl_warehouse.query.series import series_versions
+from sec_xbrl_warehouse.query.series import EPOCH, series_versions
 
 D = Decimal
 
@@ -225,3 +225,130 @@ def test_quarter_fallback_needs_contiguous_quarters_one_unit_and_additivity() ->
     assert q4s(gap) == []
     assert q4s(_discrete_year(q2_unit="EUR")) == []
     assert q4s(_discrete_year(), non_additive={"revenue"}) == []
+
+
+def test_incremental_versions_match_rebuild_at_each_cutoff() -> None:
+    observations = [
+        _obs(
+            "revenue",
+            "2024-01-01",
+            "2024-03-31",
+            10,
+            "a",
+            "2024-04-20T00:00:00",
+            2024,
+            "Q1",
+            "2024-03-31",
+        ),
+        _obs(
+            "revenue",
+            "2024-01-01",
+            "2024-06-30",
+            23,
+            "b",
+            "2024-07-20T00:00:00",
+            2024,
+            "Q2",
+            "2024-06-30",
+        ),
+        _obs(
+            "revenue",
+            "2024-04-01",
+            "2024-06-30",
+            13,
+            "b",
+            "2024-07-20T00:00:00",
+            2024,
+            "Q2",
+            "2024-06-30",
+        ),
+        _obs(
+            "revenue",
+            "2024-01-01",
+            "2024-03-31",
+            11,
+            "c",
+            "2025-04-20T00:00:00",
+            2025,
+            "Q1",
+            "2024-03-31",
+        ),
+        _obs(
+            "revenue",
+            "2024-01-01",
+            "2024-12-31",
+            50,
+            "c",
+            "2025-04-20T00:00:00",
+            2025,
+            "FY",
+            "2024-03-31",
+        ),
+        _obs(
+            "diluted_shares",
+            "2024-01-01",
+            "2024-03-31",
+            100,
+            "a",
+            "2024-04-20T00:00:00",
+            2024,
+            "Q1",
+            "2024-03-31",
+        ),
+        _obs(
+            "diluted_shares",
+            "2024-01-01",
+            "2024-06-30",
+            210,
+            "b",
+            "2024-07-20T00:00:00",
+            2024,
+            "Q2",
+            "2024-06-30",
+        ),
+    ]
+    formulas = {"spread": "revenue - diluted_shares"}
+    expected: list[tuple[object, ...]] = [
+        ("as_reported", point.available_at or EPOCH, point)
+        for point in build_series(observations, view="as_reported", formulas=formulas)
+    ]
+    current: dict[tuple[object, ...], tuple[object, ...]] = {}
+    for cutoff in sorted(
+        {item.accepted_at for item in observations if item.accepted_at is not None}
+    ):
+        for point in build_series(observations, view="latest", as_of=cutoff, formulas=formulas):
+            key = (point.metric, point.period_type, point.period_start, point.period_end)
+            signature = (
+                point.value,
+                point.unit,
+                point.derivation,
+                point.concept_qname,
+                point.source_accessions,
+                point.available_at,
+                point.fiscal_year,
+                point.fiscal_quarter,
+            )
+            if current.get(key) != signature:
+                current[key] = signature
+                expected.append(("latest", cutoff, point))
+
+    def signature(row: tuple[str, datetime, object]) -> tuple[object, ...]:
+        view, cutoff, point = row
+        return (
+            view,
+            cutoff,
+            point.metric,
+            point.period_type,
+            point.period_start,
+            point.period_end,
+            point.value,
+            point.unit,
+            point.derivation,
+            point.source_accessions,
+            point.available_at,
+            point.fiscal_year,
+            point.fiscal_quarter,
+        )
+
+    actual = series_versions(observations, formulas=formulas)
+    assert [signature(row) for row in actual] == [signature(row) for row in expected]

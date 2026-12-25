@@ -15,7 +15,7 @@ The table is derived and fully rebuildable from `canonical_facts`.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -27,6 +27,7 @@ from sec_xbrl_warehouse.normalization.series import (
     MetricObservation,
     SeriesPoint,
     build_series,
+    latest_point_versions,
 )
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -126,30 +127,12 @@ def series_versions(
             observations, view="as_reported", formulas=formulas, non_additive=non_additive
         )
     ]
-    cutoffs = sorted({item.accepted_at for item in observations if item.accepted_at is not None})
-    current: dict[tuple[str, str, date | None, date], tuple[Any, ...]] = {}
-    for cutoff in cutoffs:
-        for point in build_series(
-            observations,
-            view="latest",
-            as_of=cutoff,
-            formulas=formulas,
-            non_additive=non_additive,
-        ):
-            key = (point.metric, point.period_type, point.period_start, point.period_end)
-            signature = (
-                point.value,
-                point.unit,
-                point.derivation,
-                point.concept_qname,
-                point.source_accessions,
-                point.available_at,
-                point.fiscal_year,
-                point.fiscal_quarter,
-            )
-            if current.get(key) != signature:
-                current[key] = signature
-                rows.append(("latest", cutoff, point))
+    rows.extend(
+        ("latest", cutoff, point)
+        for cutoff, point in latest_point_versions(
+            observations, formulas=formulas, non_additive=non_additive
+        )
+    )
     return rows
 
 

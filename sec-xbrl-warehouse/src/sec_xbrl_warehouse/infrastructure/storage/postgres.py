@@ -650,7 +650,7 @@ class PostgresControlRepository:
             )
         )
         async with self.sessions() as session:
-            payloads = (await session.scalars(statement)).all()
+            payloads: Sequence[Any] = (await session.scalars(statement)).all()
         unique = {
             (str(payload["object_key"]), str(payload["sha256"])): None for payload in payloads
         }

@@ -4,13 +4,17 @@ import calendar
 import json
 from collections import Counter, defaultdict
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
-from bs4 import BeautifulSoup
+from lxml import etree
+from lxml import html as lxml_html
 
 from sec_xbrl_warehouse.normalization.concepts import namespace_family
 from sec_xbrl_warehouse.observability.metrics import RECONCILIATION_DIFFERENCES
+
+_HTML_SKIP_XPATH = "//script|//style|//template"
+_QUANTIZE_CONTEXT = Context(prec=100, rounding=ROUND_HALF_UP)
 
 
 def reconcile_filing_rows(
@@ -173,21 +177,38 @@ def _nearest_month_end(value: date) -> date:
 def _number(value: Any) -> str | None:
     if value is None:
         return None
-    with localcontext() as context:
-        context.prec = 100
-        parsed = Decimal(str(value))
-        return (
-            format(parsed.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP), "f")
-            if parsed.is_finite()
-            else str(parsed)
+    parsed = Decimal(str(value))
+    return (
+        format(
+            parsed.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP, context=_QUANTIZE_CONTEXT),
+            "f",
         )
+        if parsed.is_finite()
+        else str(parsed)
+    )
 
 
 def _text(value: Any) -> str | None:
     if value is None:
         return None
-    plain = BeautifulSoup(str(value), "html.parser").get_text() if "<" in str(value) else str(value)
-    return " ".join(plain.split())
+    text = str(value)
+    if "<" not in text:
+        return " ".join(text.split())
+    return _html_text(text)
+
+
+def _html_text(text: str) -> str:
+    try:
+        tree = lxml_html.fromstring(
+            text, parser=lxml_html.HTMLParser(recover=True, no_network=True)
+        )
+    except (etree.ParserError, ValueError):
+        from bs4 import BeautifulSoup
+
+        return " ".join(BeautifulSoup(text, "html.parser").get_text().split())
+    for node in list(tree.xpath(_HTML_SKIP_XPATH)):
+        node.drop_tree()
+    return " ".join((tree.text_content() or "").split())
 
 
 def _unit(row: dict[str, Any]) -> str:

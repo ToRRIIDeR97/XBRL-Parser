@@ -393,24 +393,30 @@ def _member_values(
     line_concepts: set[str],
 ) -> tuple[StatementValue, ...]:
     selected: dict[tuple[str, date | None, date | None, date | None], StatementValue] = {}
-    for key, facts in member_facts.items():
-        if not (_same_concept(key[0], axis) and _same_concept(key[1], member)):
+    if axis[0] and member[0]:
+        facts_list = member_facts.get((axis, member), [])
+    else:
+        facts_list = [
+            fact
+            for key, facts in member_facts.items()
+            if _same_concept(key[0], axis) and _same_concept(key[1], member)
+            for fact in facts
+        ]
+    for fact in facts_list:
+        if fact.concept_qname not in line_concepts:
             continue
-        for fact in facts:
-            if fact.concept_qname not in line_concepts:
-                continue
-            period = (fact.concept_qname, fact.period_start, fact.period_end, fact.period_instant)
-            selected.setdefault(
-                period,
-                StatementValue(
-                    fact_id=fact.fact_id,
-                    period_start=fact.period_start,
-                    period_end=fact.period_end,
-                    period_instant=fact.period_instant,
-                    value_decimal=fact.value_decimal,
-                    concept_qname=fact.concept_qname,
-                ),
-            )
+        period = (fact.concept_qname, fact.period_start, fact.period_end, fact.period_instant)
+        selected.setdefault(
+            period,
+            StatementValue(
+                fact_id=fact.fact_id,
+                period_start=fact.period_start,
+                period_end=fact.period_end,
+                period_instant=fact.period_instant,
+                value_decimal=fact.value_decimal,
+                concept_qname=fact.concept_qname,
+            ),
+        )
     return _latest_first(selected.values())
 
 

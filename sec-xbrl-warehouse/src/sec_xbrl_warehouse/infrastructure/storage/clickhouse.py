@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
 import re
 import threading
@@ -9,6 +11,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -21,7 +24,15 @@ from sec_xbrl_warehouse.config import Settings
 from sec_xbrl_warehouse.domain.canonical import CanonicalFact
 from sec_xbrl_warehouse.domain.enums import FactValueKind, RelationshipType, SecTable
 from sec_xbrl_warehouse.domain.models import Company
-from sec_xbrl_warehouse.domain.xbrl import XbrlConcept, XbrlExtractionBundle, XbrlFact
+from sec_xbrl_warehouse.domain.xbrl import (
+    XbrlConcept,
+    XbrlContext,
+    XbrlExtractionBundle,
+    XbrlFact,
+    XbrlFootnote,
+    XbrlRelationship,
+    XbrlRole,
+)
 from sec_xbrl_warehouse.exceptions import ConfigurationError, WarehouseWriteError
 from sec_xbrl_warehouse.infrastructure.storage.arrow_schemas import (
     canonical_fact_schema,
@@ -32,8 +43,9 @@ from sec_xbrl_warehouse.infrastructure.storage.arrow_schemas import (
     taxonomy_concepts_schema,
     xbrl_warehouse_schema,
 )
-from sec_xbrl_warehouse.infrastructure.storage.hashing import stable_json_hash
+from sec_xbrl_warehouse.infrastructure.storage.hashing import fast_json_hash, stable_json_hash
 from sec_xbrl_warehouse.logging import get_logger
+from sec_xbrl_warehouse.normalization.dimensions import dimensions_to_json
 from sec_xbrl_warehouse.normalization.disclosures import (
     CoverPage,
     SegmentRow,
@@ -726,7 +738,6 @@ HASH_ARRAY_COLUMNS: dict[str, frozenset[str]] = {
     "xbrl_footnotes": frozenset({"linked_fact_ids"}),
     "xbrl_statement_lines": frozenset({"value_fact_ids"}),
 }
-_HEX_DIGEST = re.compile(r"[0-9a-fA-F]{64}")
 _EMPTY_HASH = bytes(32)
 
 
@@ -742,8 +753,13 @@ def hash_bytes(value: str | None) -> bytes | None:
         return None
     if value == "":
         return _EMPTY_HASH
-    if _HEX_DIGEST.fullmatch(value):
-        return bytes.fromhex(value)
+    if len(value) == 64:
+        try:
+            decoded = bytes.fromhex(value)
+        except ValueError:
+            decoded = None
+        if decoded is not None and len(decoded) == 32:
+            return decoded
     if os.environ.get("XBRL_ENV", "") != "test":
         logger.warning("non_hex_identifier_hashed", identifier=value[:80])
     return hashlib.sha256(value.encode("utf-8")).digest()
@@ -948,9 +964,42 @@ def _bounded(table: pa.Table, batch_bytes: int, entity: str) -> Iterator[pa.Tabl
 
 
 def _record_size(record: Any) -> int:
-    if isinstance(record, StatementLine | CoverPage | SegmentRow):
-        return len(_json(asdict(record)).encode("utf-8")) + 512
-    return len(record.model_dump_json().encode("utf-8")) + 512
+    if isinstance(record, XbrlFact):
+        return (
+            512
+            + len(record.raw_value or "")
+            + len(record.value_text or "")
+            + len(record.source_document)
+            + len(record.source_fact_id or "")
+            + len(record.source_attributes.get("source_path", ""))
+            + 96 * len(record.dimensions)
+            + 64 * len(record.footnote_ids)
+        )
+    if isinstance(record, XbrlContext):
+        return (
+            512
+            + len(record.segment_xml or "")
+            + len(record.scenario_xml or "")
+            + 96 * len(record.dimensions)
+        )
+    if isinstance(record, XbrlConcept):
+        return (
+            512
+            + len(record.documentation or "")
+            + sum(len(label.text) + len(label.role_uri) for label in record.labels)
+        )
+    if isinstance(record, XbrlRelationship):
+        return (
+            512
+            + len(record.from_qname)
+            + len(record.to_qname)
+            + sum(len(str(value)) for value in record.attributes.values())
+        )
+    if isinstance(record, XbrlFootnote):
+        return 512 + len(record.text) + len(record.html or "") + 64 * len(record.linked_fact_ids)
+    if isinstance(record, XbrlRole):
+        return 512 + len(record.definition or "")
+    return 1024
 
 
 def _build_chunk(
@@ -974,7 +1023,7 @@ def roles_table(bundle: XbrlExtractionBundle) -> pa.Table:
             "category": role.category,
             "statement_kind": kinds[role.role_uri].value if role.role_uri in kinds else None,
             "extraction_revision": bundle.extraction_revision,
-            "_row_hash": stable_json_hash(
+            "_row_hash": fast_json_hash(
                 {"accession": bundle.filing.accession, "role": role.model_dump(mode="json")}
             ),
             "_ingested_at": bundle.metadata.extracted_at,
@@ -1068,7 +1117,7 @@ def _filing_columns(bundle: XbrlExtractionBundle) -> dict[str, Any]:
 def _revision_columns(bundle: XbrlExtractionBundle, payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "extraction_revision": bundle.extraction_revision,
-        "_row_hash": stable_json_hash({**payload, "revision": bundle.extraction_revision}),
+        "_row_hash": fast_json_hash({**payload, "revision": bundle.extraction_revision}),
         "_ingested_at": bundle.metadata.extracted_at,
     }
 
@@ -1102,7 +1151,7 @@ def statement_lines_table(
             "value_period_instants": [value.period_instant for value in line.values],
             "value_decimals": [value.value_decimal for value in line.values],
             "extraction_revision": bundle.extraction_revision,
-            "_row_hash": stable_json_hash(
+            "_row_hash": fast_json_hash(
                 {"line": asdict(line), "revision": bundle.extraction_revision}
             ),
             "_ingested_at": bundle.metadata.extracted_at,
@@ -1132,7 +1181,7 @@ def contexts_table(bundle: XbrlExtractionBundle) -> pa.Table:
                 "scenario_xml": context.scenario_xml,
                 "source_document": context.source_document,
                 "extraction_revision": bundle.extraction_revision,
-                "_row_hash": stable_json_hash(
+                "_row_hash": fast_json_hash(
                     {
                         "accession": bundle.filing.accession,
                         "context": context.model_dump(mode="json"),
@@ -1201,7 +1250,7 @@ def taxonomy_concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
         rows.append(
             {
                 **row,
-                "_row_hash": stable_json_hash({"taxonomy_concept": row}),
+                "_row_hash": fast_json_hash({"taxonomy_concept": row}),
                 "_ingested_at": bundle.metadata.extracted_at,
             }
         )
@@ -1224,7 +1273,7 @@ def concept_labels_table(bundle: XbrlExtractionBundle) -> pa.Table:
                 "concept_qname": concept.qname,
                 "labels_json": labels,
                 "extraction_revision": bundle.extraction_revision,
-                "_row_hash": stable_json_hash(
+                "_row_hash": fast_json_hash(
                     {
                         "accession": bundle.filing.accession,
                         "concept": concept.qname,
@@ -1260,7 +1309,7 @@ def silver_concepts_table(bundle: XbrlExtractionBundle) -> pa.Table:
                 "documentation": concept.documentation,
                 "references_json": (None if not concept.references else _json(concept.references)),
                 "extraction_revision": bundle.extraction_revision,
-                "_row_hash": stable_json_hash(
+                "_row_hash": fast_json_hash(
                     {
                         "accession": bundle.filing.accession,
                         "concept": concept.model_dump(mode="json"),
@@ -1363,7 +1412,7 @@ def relationships_table(bundle: XbrlExtractionBundle) -> pa.Table:
                 else None,
                 "source_document": relationship.source_document,
                 "extraction_revision": bundle.extraction_revision,
-                "_row_hash": stable_json_hash(
+                "_row_hash": fast_json_hash(
                     {
                         "accession": bundle.filing.accession,
                         "relationship": relationship.model_dump(mode="json"),
@@ -1388,7 +1437,7 @@ def footnotes_table(bundle: XbrlExtractionBundle) -> pa.Table:
                 "html": footnote.html,
                 "linked_fact_ids": list(footnote.linked_fact_ids),
                 "extraction_revision": bundle.extraction_revision,
-                "_row_hash": stable_json_hash(
+                "_row_hash": fast_json_hash(
                     {
                         "accession": bundle.filing.accession,
                         "footnote": footnote.model_dump(mode="json"),
@@ -1431,8 +1480,10 @@ def fact_row(
         "context_id": fact.context_id,
         "context_hash": fact.context_hash,
         "unit_id": fact.unit.unit_id if fact.unit else None,
-        "unit_numerator_json": _json(fact.unit.numerator_measures) if fact.unit else None,
-        "unit_denominator_json": _json(fact.unit.denominator_measures) if fact.unit else None,
+        "unit_numerator_json": _measures_json(fact.unit.numerator_measures) if fact.unit else None,
+        "unit_denominator_json": _measures_json(fact.unit.denominator_measures)
+        if fact.unit
+        else None,
         "raw_value": fact.raw_value,
         "value_decimal": fact.value_decimal,
         "value_text": fact.value_text,
@@ -1461,7 +1512,7 @@ def fact_row(
         "source_attributes_json": _json(fact.source_attributes),
         "value_kind": fact.value_kind.value,
         "extraction_revision": extraction_revision,
-        "_row_hash": stable_json_hash(
+        "_row_hash": fast_json_hash(
             {
                 "fact": fact.model_dump(mode="json"),
                 "accession": accession,
@@ -1474,6 +1525,13 @@ def fact_row(
 
 
 def _canonical_fact_row(fact: CanonicalFact) -> dict[str, Any]:
+    payload = fact.model_dump(mode="json")
+    confidence = fact.mapping_confidence
+    row_hash = (
+        stable_json_hash(payload)
+        if confidence != 0.0 and (not math.isfinite(confidence) or abs(confidence) < 1e-4)
+        else fast_json_hash(payload)
+    )
     return {
         "canonical_fact_id": fact.canonical_fact_id,
         "raw_fact_id": fact.raw_fact_id,
@@ -1502,15 +1560,24 @@ def _canonical_fact_row(fact: CanonicalFact) -> dict[str, Any]:
         "fiscal_year": fact.fiscal_year,
         "fiscal_period": fact.fiscal_period,
         "report_date": fact.report_date,
-        "_row_hash": stable_json_hash(fact.model_dump(mode="json")),
+        "_row_hash": row_hash,
         "_ingested_at": _now(),
     }
 
 
 def _dimensions_json(dimensions: Any) -> str:
-    from sec_xbrl_warehouse.normalization.dimensions import dimensions_to_json
-
     return dimensions_to_json(dimensions)
+
+
+@lru_cache(maxsize=4096)
+def _measures_json_cached(measures: tuple[str, ...]) -> str:
+    return json.dumps(
+        list(measures), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    )
+
+
+def _measures_json(measures: Sequence[str]) -> str:
+    return _measures_json_cached(tuple(measures))
 
 
 def _labels_json(labels: Any) -> str:
@@ -1519,8 +1586,11 @@ def _labels_json(labels: Any) -> str:
 
 
 def _json(value: Any) -> str:
-    import json
-
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+    elif isinstance(value, (list, tuple)) and not value:
+        return "[]"
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 

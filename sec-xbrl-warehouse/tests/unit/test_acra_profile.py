@@ -1,5 +1,3 @@
-"""Singapore ACRA inbox profile: UEN shapes, fiscal fields, `inbox check`, wiring."""
-
 from __future__ import annotations
 
 import re
@@ -23,24 +21,24 @@ from sec_xbrl_warehouse.sources.inbox import ACRA_PROFILE, INBOX_PROFILES, Inbox
 
 SCHEME = "https://www.acra.gov.sg/uen"
 VALID_UENS = (
-    "53312345A",  # business: 8 digits and a check letter
-    "201912345K",  # local company: year, 5 digits, check letter
+    "53312345A",
+    "201912345K",
     "199901234A",
-    "T08LL0001A",  # other entity, registered 2008 (T = 20xx)
-    "S99FC1234B",  # other entity, 1999 (S = 19xx)
-    "R89SS0001Z",  # other entity, 1889 (R = 18xx)
+    "T08LL0001A",
+    "S99FC1234B",
+    "R89SS0001Z",
 )
 INVALID_UENS = (
     "",
-    "201912345k",  # lower-case check letter
-    "t08LL0001A",  # lower-case prefix
-    "T08ll0001A",  # lower-case entity type
-    "U08LL0001A",  # wrong year prefix
+    "201912345k",
+    "t08LL0001A",
+    "T08ll0001A",
+    "U08LL0001A",
     "A08LL0001A",
     "1999-01234",
-    "1234567A",  # 7 digits
-    "12345678901A",  # 11 digits
-    "201912345",  # no check letter
+    "1234567A",
+    "12345678901A",
+    "201912345",
     "2019123456",
     "201912 345K",
     "T0LLL0001A",
@@ -89,7 +87,7 @@ def test_surrounding_whitespace_is_trimmed(tmp_path) -> None:
 @pytest.mark.parametrize(
     ("period_end", "fiscal_period", "expected"),
     [
-        ("2024-06-30", "", (2024, "FY")),  # June year-end
+        ("2024-06-30", "", (2024, "FY")),
         ("2024-12-31", "", (2024, "FY")),
         ("2025-03-31", "", (2025, "FY")),
         ("2024-06-30", "H1", (2024, "H1")),

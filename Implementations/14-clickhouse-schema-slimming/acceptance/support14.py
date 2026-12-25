@@ -1,5 +1,3 @@
-"""Synthetic bundles for 14 acceptance tests."""
-
 from __future__ import annotations
 
 from datetime import date

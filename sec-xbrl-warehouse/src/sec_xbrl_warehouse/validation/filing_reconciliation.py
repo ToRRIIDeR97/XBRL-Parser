@@ -23,12 +23,6 @@ def reconcile_filing_rows(
     text: list[dict[str, Any]],
     raw: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compare the SEC's lossy projection, retaining both originals unchanged.
-
-    Projection rules: https://www.sec.gov/files/aqfsn_1.pdf (DIM/NUM/TXT).
-    Typed dimensions, truncated dimension strings, and forever periods cannot
-    be compared losslessly and are explicitly counted instead of called errors.
-    """
     bulk: dict[tuple[Any, ...], set[str | None]] = defaultdict(set)
     arelle: dict[tuple[Any, ...], set[str | None]] = defaultdict(set)
     excluded: Counter[str] = Counter()

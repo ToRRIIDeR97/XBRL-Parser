@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-# Kept so `sec_client.asyncio.sleep` stays patchable for callers and tests that
-# predate the move of the request loop into `source_client`.
 import asyncio  # noqa: F401
 from collections.abc import Iterable
 from datetime import datetime
@@ -19,7 +17,6 @@ SEC_HOSTS = frozenset({"www.sec.gov", "sec.gov", "data.sec.gov"})
 
 
 def sec_policy(settings: Settings, allowed_hosts: Iterable[str] | None = None) -> SourcePolicy:
-    """The SEC's source policy: SEC hosts, `XBRL_SEC_*` rate and concurrency, user agent."""
     return SourcePolicy(
         code=SEC_SOURCE,
         allowed_hosts=(frozenset(allowed_hosts) if allowed_hosts is not None else SEC_HOSTS),
@@ -34,8 +31,6 @@ def sec_policy(settings: Settings, allowed_hosts: Iterable[str] | None = None) -
 
 
 class SecHttpClient(SourceHttpClient):
-    """Rate-limited HTTP client for `sec.gov` and `data.sec.gov` (the SEC policy)."""
-
     ALLOWED_HOSTS = SEC_HOSTS
     error = SecAccessError
 
@@ -48,8 +43,6 @@ class SecHttpClient(SourceHttpClient):
         egress_lock: EgressLock | None = None,
     ) -> None:
         settings.assert_sec_identity()
-        # Taxonomy package sync passes the taxonomy host allowlist; everything
-        # else uses the SEC hosts. Rate limits, identity, and byte limits apply alike.
         super().__init__(
             settings,
             sec_policy(settings, allowed_hosts),

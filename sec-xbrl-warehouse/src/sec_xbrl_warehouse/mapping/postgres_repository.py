@@ -23,8 +23,6 @@ from sec_xbrl_warehouse.mapping.namespaces import namespace_family
 
 
 class PostgresMappingRepository:
-    """PostgreSQL adapter for approved concept mappings and review queue."""
-
     def __init__(self, settings: Settings, engine: AsyncEngine | None = None) -> None:
         self.settings = settings
         self.engine = engine or create_async_engine(
@@ -46,15 +44,6 @@ class PostgresMappingRepository:
         cik: int,
         filed_date: date,
     ) -> Sequence[ConceptMapping]:
-        """Return the most specific approved mappings valid on the filed date.
-
-        A mapping's `namespace` is either an exact namespace URI or a family token
-        (`us-gaap`, `ifrs-full`, `dei`, `srt`) that matches every standard
-        namespace URI of that family; extension namespaces never match a family.
-        Specificity order: CIK, then taxonomy version, then exact namespace URI,
-        then family. Within equal specificity, the highest mapping version wins
-        (append-only history means the latest is authoritative).
-        """
         key = (namespace, concept_name, taxonomy_version)
         return (await self.approved_mappings_for_concepts([key], cik, filed_date))[key]
 
@@ -64,11 +53,6 @@ class PostgresMappingRepository:
         cik: int,
         filed_date: date,
     ) -> dict[tuple[str, str, str | None], Sequence[ConceptMapping]]:
-        """`approved_mappings_for_concept` for many `(namespace, name, version)` keys.
-
-        One query per chunk of keys instead of one per concept; each key gets the
-        same result the single-concept lookup returns.
-        """
         result: dict[tuple[str, str, str | None], Sequence[ConceptMapping]] = {}
         unique = list(dict.fromkeys(keys))
         for start in range(0, len(unique), _MAPPING_KEY_CHUNK):
@@ -122,7 +106,6 @@ class PostgresMappingRepository:
     async def seed_metrics(self, metrics: Sequence[CanonicalMetric]) -> int:
         async with self.sessions.begin() as session:
             for metric in metrics:
-                # `additive` is series configuration read from the YAML, not stored.
                 values = metric.model_dump(exclude={"additive"})
                 statement = pg_insert(CanonicalMetricRow).values(**values)
                 await session.execute(
@@ -146,7 +129,6 @@ class PostgresMappingRepository:
         valid_from: date | None = None,
         valid_to: date | None = None,
     ) -> ConceptMapping:
-        """Approve a mapping; repeating an identical approval returns the existing version."""
         mapping, _ = await self.approve_mapping_once(
             metric=metric,
             namespace=namespace,
@@ -173,7 +155,6 @@ class PostgresMappingRepository:
         valid_from: date | None = None,
         valid_to: date | None = None,
     ) -> bool:
-        """Whether `approve_mapping_once` with these arguments would return `created=False`."""
         async with self.sessions() as session:
             row = await session.scalar(
                 select(ConceptMappingRow)
@@ -209,13 +190,6 @@ class PostgresMappingRepository:
         valid_from: date | None = None,
         valid_to: date | None = None,
     ) -> tuple[ConceptMapping, bool]:
-        """Return `(mapping, created)`.
-
-        Mappings are append-only and versioned. If the latest version for this
-        metric, namespace, concept, taxonomy version, and CIK is already approved
-        with the same validity window, rationale, and reviewer, it is returned with
-        `created=False`. A different reviewer or rationale records a new version.
-        """
         if not all(
             (
                 metric.strip(),
@@ -281,7 +255,6 @@ class PostgresMappingRepository:
             return _to_concept_mapping(row, metric), True
 
     async def list_reviews(self, limit: int = 100, offset: int = 0) -> list[dict[str, object]]:
-        """Open reviews, one per concept, with cumulative evidence."""
         if not 1 <= limit <= 10000 or offset < 0:
             raise ValueError("Invalid review pagination")
         async with self.sessions() as session:
@@ -317,7 +290,6 @@ class PostgresMappingRepository:
                 raise KeyError(review_id)
             evidence = row.evidence
             namespace = str(evidence.get("namespace") or "")
-            # A family mapping (`us-gaap`) resolves reviews of any standard year namespace.
             if mapping.namespace not in {namespace, namespace_family(namespace)} or (
                 evidence.get("concept_name") != mapping.concept_name
             ):
@@ -345,13 +317,6 @@ class PostgresMappingRepository:
     async def create_reviews(
         self, filing: FilingRef, reviews: Sequence[ReviewRequest]
     ) -> dict[str, UUID]:
-        """Open or update one review per concept and record this filing's observation.
-
-        A concept with an open review gets its evidence replaced by this filing's
-        decision; per-filing counts live in `mapping_review_observations`, keyed
-        by accession, so replaying a filing doesn't inflate the cumulative
-        `fact_count`/`filing_count`. Returns the review ID for every request's fact.
-        """
         merged: dict[tuple[str, str], tuple[XbrlFact, Sequence[str], dict[str, object], int]] = {}
         samples: dict[tuple[str, str], list[str]] = {}
         fact_concepts: dict[str, tuple[str, str]] = {}
@@ -369,8 +334,6 @@ class PostgresMappingRepository:
                 samples[concept] = fact_samples[:5]
 
         review_ids: dict[tuple[str, str], UUID] = {}
-        # Concept order fixes the row-lock order, so concurrent filings sharing
-        # concepts can't deadlock on the upsert.
         items = sorted(merged.items())
         for offset in range(0, len(items), 500):
             chunk = items[offset : offset + 500]
@@ -520,14 +483,12 @@ def _to_concept_mapping(row: ConceptMappingRow, metric_code: str) -> ConceptMapp
     )
 
 
-# Keys per approved-mapping query; keeps bound parameters well under asyncpg's limit.
 _MAPPING_KEY_CHUNK = 2000
 
 
 def _most_specific(
     rows: Sequence[tuple[ConceptMappingRow, str]], namespace: str
 ) -> tuple[ConceptMapping, ...]:
-    """The latest version of each mapping, keeping only the most specific ones."""
     if not rows:
         return ()
     latest: dict[tuple[object, ...], tuple[ConceptMappingRow, str]] = {}

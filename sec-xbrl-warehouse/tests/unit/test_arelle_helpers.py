@@ -74,8 +74,6 @@ def test_taxonomy_transport_enforces_authority_and_stream_budgets(monkeypatch):
         with pytest.raises(XbrlExtractionError, match="denied"):
             handler.https_request(Request(url))
     arelle_request = Request("https://www.sec.gov/a.xsd")
-    # Arelle sets this as an unredirected header, which urllib sends in
-    # preference to ordinary headers.
     arelle_request.add_unredirected_header("Accept-encoding", "gzip, deflate")
     request = handler.https_request(arelle_request)
     sent = {**request.headers, **request.unredirected_hdrs}

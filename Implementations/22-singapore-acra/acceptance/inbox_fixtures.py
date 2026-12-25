@@ -1,5 +1,3 @@
-"""Inbox builders for the 21-file-inbox-india (and 22-singapore-acra) tests."""
-
 from __future__ import annotations
 
 import csv

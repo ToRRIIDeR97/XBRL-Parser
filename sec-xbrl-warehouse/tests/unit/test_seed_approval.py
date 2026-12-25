@@ -10,8 +10,6 @@ CONFIG = Path(__file__).resolve().parents[2] / "config"
 
 
 class _Repository:
-    """Approvals keyed by (metric, namespace, concept, rationale, reviewer)."""
-
     def __init__(self) -> None:
         self.approved: set[tuple[str, ...]] = set()
 
@@ -50,7 +48,7 @@ def test_dry_run_reports_what_a_real_run_would_create() -> None:
             mapper, repository, reviewer="analyst", rationale="seed review", **options
         )
 
-    asyncio.run(run(metrics={"revenue"}))  # approve revenue only
+    asyncio.run(run(metrics={"revenue"}))
     dry = asyncio.run(run(metrics={"revenue", "net_income"}, dry_run=True))
     assert not any(item.created for item in dry)
     assert {item.metric for item in dry if item.would_create} == {"net_income"}
@@ -73,7 +71,6 @@ def test_seed_approval_requires_reviewer_and_known_metrics() -> None:
 
 
 def test_seed_candidates_exist_in_current_us_gaap_names() -> None:
-    # Regression: a candidate named a concept that no US-GAAP taxonomy defines.
     seeds = (CONFIG / "concept_seed.yml").read_text()
     assert "FinancingReceivableCreditLossExpenseReversal\n" not in seeds
     assert "FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal" in seeds

@@ -1,11 +1,3 @@
-"""Primary financial statements as the filer presented them.
-
-Pure functions over an extraction bundle: `classify_roles` finds the primary
-statement roles and `build_statement_lines` turns each role's presentation tree
-into ordered lines with labels, depth, and one non-dimensional value per period.
-Lines are derived data and can be rebuilt from the saved extraction.
-"""
-
 from __future__ import annotations
 
 import re
@@ -36,9 +28,7 @@ class StatementKind(StrEnum):
 class StatementRole:
     role_uri: str
     statement_kind: StatementKind
-    # True when the role's tree holds a concept typical of that statement kind.
     has_anchor: bool
-    # "definition" or "role_uri": what the classification was based on.
     source: str
     sort_code: str | None = None
 
@@ -50,14 +40,10 @@ class StatementValue:
     period_end: date | None
     period_instant: date | None
     value_decimal: Decimal | None
-    # The fact's concept: the line's own concept, or for a `member` line the line
-    # item concept reported for that member.
     concept_qname: str | None = None
 
 
 class LineRole(StrEnum):
-    """What a statement line is: a reported concept or dimensional scaffolding."""
-
     CONCEPT = "concept"
     TABLE = "table"
     AXIS = "axis"
@@ -82,7 +68,6 @@ class StatementLine:
     line_role: LineRole = LineRole.CONCEPT
 
 
-# Keyword order matters: "comprehensive income" before "income", and so on.
 _KIND_KEYWORDS: tuple[tuple[StatementKind, tuple[str, ...]], ...] = (
     (StatementKind.COMPREHENSIVE_INCOME, ("comprehensiveincome", "comprehensiveloss")),
     (StatementKind.CASH_FLOW, ("cashflow",)),
@@ -96,7 +81,6 @@ _KIND_KEYWORDS: tuple[tuple[StatementKind, tuple[str, ...]], ...] = (
     ),
     (StatementKind.INCOME_STATEMENT, ("operations", "income", "earnings", "profitorloss")),
 )
-# Roles whose URI names these are never primary statements.
 _EXCLUDED_URI_TOKENS = (
     "parenthetical",
     "details",
@@ -152,17 +136,10 @@ _ANCHORS: dict[StatementKind, frozenset[str]] = {
 
 
 def classify_roles(bundle: XbrlExtractionBundle) -> dict[str, StatementKind]:
-    """Map each primary statement role URI to its kind.
-
-    Parenthetical, disclosure, and detail roles are excluded. Role definitions
-    decide first; without them (older extractions) the role URI's last segment
-    is used, and then the role must also contain an anchor concept.
-    """
     return {role.role_uri: role.statement_kind for role in statement_roles(bundle)}
 
 
 def statement_roles(bundle: XbrlExtractionBundle) -> list[StatementRole]:
-    """Primary statement roles in the filer's order, with how each was classified."""
     trees = _presentation_children(bundle)
     definitions = {role.role_uri: role for role in bundle.roles}
     result: list[StatementRole] = []
@@ -197,18 +174,6 @@ def statement_roles(bundle: XbrlExtractionBundle) -> list[StatementRole]:
 
 
 def build_statement_lines(bundle: XbrlExtractionBundle) -> tuple[StatementLine, ...]:
-    """Ordered lines for every primary statement role.
-
-    Each role's parent-child presentation arcs are walked pre-order by arc
-    `order`; `line_number` starts at 1 per role and `depth` at 0 for a root.
-    Labels use the arc's preferred label role, else the standard label. Values
-    are the concept's non-dimensional, first-ordinal facts, one per period.
-
-    Hypercube scaffolding is flagged by `line_role` (table, axis, domain,
-    member). A `member` line's values are the facts of the role's line item
-    concepts whose only dimension is that member on the nearest enclosing axis;
-    each value records its concept.
-    """
     trees = _presentation_children(bundle)
     concepts = {concept.qname: concept for concept in bundle.concepts}
     values = _values_by_concept(bundle.facts)
@@ -266,10 +231,7 @@ def build_statement_lines(bundle: XbrlExtractionBundle) -> tuple[StatementLine, 
     return tuple(lines)
 
 
-# ---------------------------------------------------------------------------
-
-
-_Arc = tuple[Decimal, str, str | None]  # (order, child qname, preferred label)
+_Arc = tuple[Decimal, str, str | None]
 
 
 def _presentation_children(bundle: XbrlExtractionBundle) -> dict[str, dict[str, list[_Arc]]]:
@@ -299,11 +261,6 @@ def _tree_concepts(children: dict[str, list[_Arc]]) -> set[str]:
 def _walk(
     children: dict[str, list[_Arc]],
 ) -> Iterable[tuple[int, str, str | None, str | None]]:
-    """Pre-order (depth, qname, parent, preferred label); roots sorted by qname.
-
-    An arc that would revisit a concept on the current path is skipped, so
-    cyclic presentation arcs terminate.
-    """
     targets = {child for arcs in children.values() for _, child, _ in arcs}
     roots = sorted(parent for parent in children if parent not in targets)
 
@@ -312,7 +269,7 @@ def _walk(
     ) -> Iterable[tuple[int, str, str | None, str | None]]:
         yield depth, qname, parent, preferred
         for _, child, child_preferred in children.get(qname, ()):
-            if child not in path:  # guard against cyclic presentation arcs
+            if child not in path:
                 yield from visit(child, depth + 1, qname, child_preferred, path | {child})
 
     visited: set[str] = set()
@@ -324,7 +281,6 @@ def _walk(
 
     for root in roots:
         yield from walk_from(root)
-    # A fully cyclic tree has no root; start from its unvisited parents, sorted.
     for parent in sorted(children):
         if parent not in visited:
             yield from walk_from(parent)
@@ -366,18 +322,17 @@ def _latest_first(values: Iterable[StatementValue]) -> tuple[StatementValue, ...
     )
 
 
-_MemberKey = tuple[tuple[str, str], tuple[str, str]]  # ((axis ns, name), (member ns, name))
+_MemberKey = tuple[tuple[str, str], tuple[str, str]]
 
 
 def _single_dimension_facts(facts: Iterable[XbrlFact]) -> dict[_MemberKey, list[XbrlFact]]:
-    """First-ordinal facts whose only dimension is one explicit axis/member pair."""
     result: dict[_MemberKey, list[XbrlFact]] = defaultdict(list)
     for fact in facts:
         if len(fact.dimensions) != 1 or fact.duplicate_ordinal != 1:
             continue
         (dimension,) = fact.dimensions
         if dimension.member_name is None:
-            continue  # typed dimensions have no member concept on the statement
+            continue
         key = (
             (dimension.axis_namespace, dimension.axis_name),
             (dimension.member_namespace or "", dimension.member_name),
@@ -421,7 +376,6 @@ def _member_values(
 
 
 def _qname_key(concept: XbrlConcept | None, qname: str) -> tuple[str, str]:
-    """(namespace, local name); the namespace is "" when the concept isn't in the bundle."""
     if concept is not None:
         return (concept.namespace, concept.name)
     return ("", _local_name(qname))
@@ -438,7 +392,6 @@ _DIMENSION_GROUPS = ("dimensionitem",)
 
 
 def _line_role(concept: XbrlConcept | None, qname: str) -> LineRole:
-    """Classify a presented concept by substitution group and type, else by name."""
     group = (concept.substitution_group_qname or "").lower() if concept is not None else ""
     datatype = (concept.datatype_qname or "").lower() if concept is not None else ""
     name = _local_name(qname)
@@ -501,11 +454,6 @@ _INCOME_STATEMENT_ANCHORS = frozenset(
 
 
 def _combined_income_statement(role: XbrlRole, local_names: set[str]) -> bool:
-    """A "Statements of Operations and Comprehensive Income" role is an income statement.
-
-    The title must name operations/income/earnings outside "comprehensive income"
-    and the role must hold income-statement anchors; CI-only titles stay CI.
-    """
     title = (role.definition or "").split(" - ")[-1]
     compact = re.sub(r"[^a-z]", "", title.lower())
     remainder = compact.replace("comprehensiveincome", "").replace("comprehensiveloss", "")

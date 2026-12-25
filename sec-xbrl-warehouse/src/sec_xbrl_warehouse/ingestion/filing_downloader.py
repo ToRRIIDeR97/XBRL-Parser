@@ -30,9 +30,6 @@ from sec_xbrl_warehouse.infrastructure.http.sec_client import SecHttpClient
 from sec_xbrl_warehouse.infrastructure.storage.hashing import sha256_bytes, sha256_file
 from sec_xbrl_warehouse.ingestion.bulk_downloader import validate_zip_integrity
 
-# Bump when `select_package_files` changes which files a package contains. The
-# version is part of the manifest cache key, so manifests cached under an
-# older policy stay in place but are not reused.
 PACKAGE_SELECTION_POLICY_VERSION = 2
 _FILING_SUMMARY = "filingsummary.xml"
 _RENDERED_REPORT = re.compile(r"^r\d+\.(?:htm|html|xml)$")
@@ -42,13 +39,9 @@ _ARCHIVE_MANIFEST = "manifest.json"
 
 
 class FilingPackageDownloader:
-    """Acquire a lossless local package for one accession."""
-
     def __init__(
         self, settings: Settings, http: SecHttpClient | None, object_store: ObjectStore
     ) -> None:
-        # `http` is None in parse-only workers: they materialize and archive stored
-        # packages but never download.
         self.settings = settings
         self.http = http
         self.object_store = object_store
@@ -61,14 +54,12 @@ class FilingPackageDownloader:
         return self.http
 
     async def fetch_index(self, filing: FilingRef) -> dict[str, Any]:
-        """Fetch and validate the accession directory index JSON."""
         _require_sec(filing)
         return await self._sec().get_json(f"{filing.archive_directory_url}/index.json")
 
     def select_xbrl_entrypoints(
         self, index_payload: dict[str, Any], filing: FilingRef
     ) -> tuple[str, ...]:
-        """Return candidate entrypoints in deterministic preference order."""
         candidates = select_package_files(index_payload, filing)
         preferred = [
             name
@@ -79,30 +70,12 @@ class FilingPackageDownloader:
         return tuple(preferred + remainder)
 
     async def download_package(self, filing: FilingRef) -> FilingPackageManifest:
-        """Download the filing files required for offline Arelle processing.
-
-        `FilingSummary.xml`, when listed, is fetched first because its
-        `<InputFiles>` decide which extra `.htm` documents are inline XBRL
-        inputs. The remaining members download concurrently, bounded by
-        `sec_max_concurrency`; the shared SEC client still enforces the rate
-        limit. A filing whose index lists only the `-xbrl.zip` archive is
-        expanded from that archive.
-
-        Members are staged locally and stored as **one** deterministic package
-        archive (`package_object_key`); no member is stored loose. The manifest
-        records each member's SHA-256 and size.
-        """
         _require_sec(filing)
         self.settings.ensure_directories()
         index_payload = await self.fetch_index(filing)
         index_checksum = sha256_bytes(
             json.dumps(index_payload, sort_keys=True, separators=(",", ":")).encode()
         )
-        # Bind the key to the filing metadata too: a corrected FilingRef (for
-        # example an added instance document) must not collide with an
-        # immutable manifest cached for the earlier metadata. The selection
-        # policy version keeps manifests cached under an older policy in place
-        # without blocking re-ingestion.
         filing_checksum = sha256_bytes(
             json.dumps(
                 filing.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
@@ -197,7 +170,6 @@ class FilingPackageDownloader:
         semaphore: asyncio.Semaphore,
         budget: _ByteBudget,
     ) -> PackageMember:
-        """Download one listed file into staging (stored later in the package archive)."""
         url = f"{filing.archive_directory_url}/{name}"
         destination = staging / _safe_package_name(name)
         async with semaphore:
@@ -225,13 +197,6 @@ class FilingPackageDownloader:
         semaphore: asyncio.Semaphore,
         budget: _ByteBudget,
     ) -> tuple[list[PackageMember], dict[str, Path]]:
-        """Fetch `<accession>-xbrl.zip` and expand its members after validation.
-
-        Returns the members (the archive itself plus the expanded files, which
-        name it in `source_archive`) and their staged paths. A rejected archive is
-        stored loose under its checksum key, like bulk ZIPs, so it stays
-        available for diagnosis.
-        """
         archive = await self._fetch_member(filing, archive_name, staging, semaphore, budget)
         archive_path = staging / archive_name
         expanded = staging / "expanded"
@@ -275,12 +240,6 @@ class FilingPackageDownloader:
     def _cached_manifest(
         self, key: str, filing: FilingRef, expected_names: tuple[str, ...]
     ) -> FilingPackageManifest | None:
-        """Validate a bounded private-store cache entry before reusing it.
-
-        The cache is a trusted private-object-store optimization. These checks
-        bind its metadata to the current filing and index-derived member set;
-        they do not cryptographically authenticate SEC source bytes.
-        """
         manifest = self._load_cached_manifest(key, filing)
         if manifest is None:
             return None
@@ -302,7 +261,6 @@ class FilingPackageDownloader:
         return manifest.model_copy(update={"manifest_checksum_sha256": stored.checksum_sha256})
 
     def _cached_member_bytes(self, manifest: FilingPackageManifest, name: str) -> bytes | None:
-        """Read one cached member (such as FilingSummary.xml) from the store."""
         member = next((item for item in manifest.members if item.name == name), None)
         if member is None or member.checksum_sha256 is None or member.source_archive:
             return None
@@ -355,7 +313,6 @@ class FilingPackageDownloader:
         actual = [member.name for member in manifest.members]
         if len(actual) != len(set(actual)):
             raise ArtifactIntegrityError("Cached filing contains duplicate members")
-        # Members expanded from an archive are bound to a listed archive member.
         listed = {member.name for member in manifest.members if member.source_archive is None}
         if listed != expected:
             missing = sorted(expected - listed)
@@ -394,16 +351,8 @@ class FilingPackageDownloader:
         manifest: FilingPackageManifest,
         package_directory: Path,
     ) -> FilingPackageManifest:
-        """Create a deterministic lossless archive and update the manifest.
-
-        Member paths are sorted, archive metadata timestamps are normalized, the
-        manifest itself is included, and the archive is stored under an immutable
-        checksum-qualified key.
-        """
         staging = Path(tempfile.mkdtemp(prefix="xbrl-package-", dir=self.settings.temp_dir))
         try:
-            # 1. Collect member sources, resolving from object storage when the
-            #    caller's directory does not already hold them.
             member_entries: list[tuple[str, Path]] = []
             total = 0
             for member in manifest.members:
@@ -427,9 +376,7 @@ class FilingPackageDownloader:
                     raise ArtifactIntegrityError("Filing exceeds configured byte limit")
                 member_entries.append((member.name, local))
 
-            # 2-3. Write, checksum, and store the deterministic archive.
             archived = self._write_archive(manifest, dict(member_entries), staging)
-            # 4. Regenerate and store the manifest that records archive lineage.
             updated = archived
             updated_bytes = updated.model_dump_json().encode("utf-8")
             updated_checksum = sha256_bytes(updated_bytes)
@@ -450,7 +397,6 @@ class FilingPackageDownloader:
     def _store_archive(
         self, manifest: FilingPackageManifest, sources: dict[str, Path]
     ) -> FilingPackageManifest:
-        """Store staged members as the one deterministic package archive."""
         staging = Path(tempfile.mkdtemp(prefix="xbrl-package-", dir=self.settings.temp_dir))
         try:
             return self._write_archive(manifest, sources, staging)
@@ -460,11 +406,6 @@ class FilingPackageDownloader:
     def _write_archive(
         self, manifest: FilingPackageManifest, sources: dict[str, Path], staging: Path
     ) -> FilingPackageManifest:
-        """Write sorted members with fixed timestamps plus a deterministic manifest.
-
-        Identical member bytes give an identical archive, key, and checksum: the
-        embedded `manifest.json` leaves out acquisition time and object keys.
-        """
         if _ARCHIVE_MANIFEST in sources:
             raise ArtifactIntegrityError(f"Package member shadows {_ARCHIVE_MANIFEST}")
         archive_path = staging / _package_archive_name(manifest)
@@ -488,11 +429,6 @@ class FilingPackageDownloader:
         )
 
     def materialize_package(self, manifest: FilingPackageManifest, destination: Path) -> Path:
-        """Materialize all members locally and return the chosen entrypoint.
-
-        Archived manifests extract from the package archive; legacy manifests
-        (no `package_object_key`) read each loose member.
-        """
         entrypoint = _choose_entrypoint(manifest)
         destination.mkdir(parents=True, exist_ok=True)
         if len(manifest.members) > self.settings.filing_max_members:
@@ -536,12 +472,6 @@ class FilingPackageDownloader:
         only: PackageMember | None = None,
         max_bytes: int | None = None,
     ) -> None:
-        """Extract manifest members from the package archive, verifying each one.
-
-        The archive must match `package_checksum_sha256` and pass the bulk ZIP
-        safety checks; it may hold only manifest members plus `manifest.json`;
-        each member must match its recorded size and SHA-256.
-        """
         assert manifest.package_object_key is not None
         limit = self.settings.filing_max_bytes if max_bytes is None else max_bytes
         destination.mkdir(parents=True, exist_ok=True)
@@ -633,16 +563,6 @@ def select_package_files(
     *,
     filing_summary: bytes | None = None,
 ) -> tuple[str, ...]:
-    """Select the EDGAR directory files Arelle needs for one filing.
-
-    Keeps the primary document, the instance document, schemas, XBRL
-    instance/linkbase XML, `FilingSummary.xml`, and `MetaLinks.json`. Rendered
-    `R<n>` pages, index pages, the `.txt` submission, presentation assets, and
-    `.htm` documents that are not XBRL inputs (exhibits) are dropped. Extra
-    `.htm` documents of a multi-document inline set are kept only when the
-    `<InputFiles>` of `filing_summary` list them. When the index lists no XBRL
-    input but does list `<accession>-xbrl.zip`, only that archive is returned.
-    """
     items = index_payload.get("directory", {}).get("item", [])
     names = [str(item.get("name")) for item in items if item.get("name")]
     for name in names:
@@ -676,7 +596,6 @@ def select_package_files(
 
 
 def _filing_summary_inputs(data: bytes) -> set[str]:
-    """Return the lower-cased `<InputFiles>` names of an EDGAR FilingSummary."""
     from lxml import etree
 
     parser = etree.XMLParser(
@@ -698,8 +617,6 @@ def _is_xbrl_archive(selected: tuple[str, ...], filing: FilingRef) -> bool:
 
 
 class _ByteBudget:
-    """Shared filing byte budget for concurrent member downloads."""
-
     def __init__(self, limit: int) -> None:
         self.limit = limit
         self.used = 0
@@ -720,14 +637,6 @@ def _expand_filing_archive(
     settings: Settings,
     budget: _ByteBudget,
 ) -> list[tuple[str, str, int]]:
-    """Validate and expand a filing XBRL ZIP; return (name, sha256, size) rows.
-
-    Applies the bulk ZIP checks (path traversal, member count, expanded bytes,
-    compression ratio, CRC) and then the filing member and byte limits. Nothing
-    is published here.
-    """
-    # The filing budget bounds the bulk checks too, so an archive that declares
-    # more than the filing may hold is rejected before anything is decompressed.
     scoped = settings.model_copy(
         update={
             "zip_max_members": min(settings.zip_max_members, settings.filing_max_members),
@@ -764,7 +673,6 @@ def _expand_filing_archive(
 
 
 def _archive_entrypoint(names: list[str], filing: FilingRef) -> str | None:
-    """Pick the XBRL entrypoint among members expanded from `-xbrl.zip`."""
     for candidate in (filing.instance_document, filing.primary_document):
         if candidate and candidate in names:
             return candidate
@@ -772,7 +680,6 @@ def _archive_entrypoint(names: list[str], filing: FilingRef) -> str | None:
 
 
 def _classic_instance(names: Iterable[str]) -> str | None:
-    """The first XBRL instance XML among `names`, skipping linkbases and SEC reports."""
     instances = sorted(
         name
         for name in names
@@ -785,7 +692,6 @@ def _classic_instance(names: Iterable[str]) -> str | None:
 
 
 def _require_sec(filing: FilingRef) -> None:
-    """Refuse a non-SEC filing before any SEC request (or client lookup)."""
     source = filing_source(filing.accession)
     if source != SEC_SOURCE:
         raise UnsupportedSourceError(
@@ -793,7 +699,6 @@ def _require_sec(filing: FilingRef) -> None:
         )
 
 
-# Object and manifest keys are `<kind>/<source>/filings/...`; SEC keys are unchanged.
 def _filing_prefix(filing: FilingRef) -> str:
     return f"bronze/{filing_source(filing.accession)}/filings/{filing.cik}/{filing.accession}/"
 
@@ -811,9 +716,6 @@ def filing_package_key(filing: FilingRef, archive_checksum: str) -> str:
     return f"{_filing_prefix(filing)}packages/sha256={archive_checksum}/package.zip"
 
 
-# Package archives written since the storage audit use LZMA (about 30% smaller than
-# deflate on filing XBRL). Existing deflate archives keep their bytes and checksums;
-# both read with the standard library.
 PACKAGE_COMPRESSION = zipfile.ZIP_LZMA
 
 
@@ -846,7 +748,6 @@ def _safe_package_name(name: str) -> str:
 
 
 def _archive_manifest_bytes(manifest: FilingPackageManifest) -> bytes:
-    """The manifest embedded in a package archive: filing and members only."""
     payload = manifest.model_dump(mode="json", include={"filing", "members"})
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -863,11 +764,6 @@ def _package_archive_name(manifest: FilingPackageManifest) -> str:
 
 
 def _choose_entrypoint(manifest: FilingPackageManifest) -> str:
-    """Deterministic entrypoint: instance doc, then primary, then any XBRL XML.
-
-    A package expanded from `-xbrl.zip` uses the entrypoint flagged during
-    expansion, because the index-derived primary document is not a member.
-    """
     archived = sorted(
         member.name
         for member in manifest.members
@@ -877,17 +773,12 @@ def _choose_entrypoint(manifest: FilingPackageManifest) -> str:
         return _manifest_entrypoint(manifest, archived[0])
     if manifest.filing.instance_document:
         return _manifest_entrypoint(manifest, manifest.filing.instance_document)
-    # A classic (non-inline) filing's primary document is the HTML report, not
-    # XBRL; its instance is the standalone XML beside the linkbases.
     if manifest.filing.is_inline_xbrl is False:
         instance = _classic_instance(member.name for member in manifest.members)
         if instance is not None:
             return _manifest_entrypoint(manifest, instance)
     if manifest.filing.primary_document:
         return _manifest_entrypoint(manifest, manifest.filing.primary_document)
-    # A flagged entrypoint (a report package's inline report) wins over other XML
-    # members such as `META-INF/catalog.xml`. SEC manifests reach this point only
-    # without primary and instance documents, so none of their members is flagged.
     flagged = sorted(member.name for member in manifest.members if member.is_xbrl_entrypoint)
     if flagged:
         return _manifest_entrypoint(manifest, flagged[0])

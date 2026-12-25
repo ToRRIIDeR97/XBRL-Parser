@@ -8,8 +8,6 @@ from sec_xbrl_warehouse.validation.data_quality import (
 
 
 class _FakeWarehouse:
-    """Warehouse fake returning deterministic counts per queried table."""
-
     def __init__(self) -> None:
         self.counts = {
             "sec_submissions": 1,
@@ -26,7 +24,7 @@ class _FakeWarehouse:
     def query(self, sql, parameters=None) -> list[dict]:
         self.queries.append(sql)
         if " NOT IN" in sql:
-            return [{"n": 0}]  # no orphans
+            return [{"n": 0}]
         if "count()" in sql:
             return [{"n": 1}]
         return []

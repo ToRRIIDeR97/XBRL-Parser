@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 16-disclosure-api."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -34,7 +32,6 @@ def client_for(warehouse) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-# AC-4: malformed input is rejected with 422 before any warehouse query.
 @pytest.mark.parametrize(
     "path",
     [
@@ -57,7 +54,6 @@ def test_ac4_invalid_input_is_rejected_without_a_query(path: str) -> None:
     client.close()
 
 
-# AC-4: user values travel as query parameters, never inside the SQL text.
 @pytest.mark.parametrize("suffix", ["cover-page", "segments", "text-blocks"])
 def test_ac4_accession_is_a_parameter(suffix: str) -> None:
     warehouse = RecordingWarehouse()
@@ -70,7 +66,6 @@ def test_ac4_accession_is_a_parameter(suffix: str) -> None:
     client.close()
 
 
-# AC-1: a filing without a cover page row is 404; AC-2/AC-3: empty lists are 200.
 def test_ac1_missing_cover_page_is_404_and_empty_lists_are_200() -> None:
     client = client_for(RecordingWarehouse())
     assert client.get(f"{BASE}/cover-page").status_code == 404
@@ -117,7 +112,6 @@ def loaded_client(clickhouse_settings):
         warehouse.close()
 
 
-# AC-1: the cover page comes back as one object with its securities.
 @pytest.mark.integration
 def test_ac1_cover_page_returns_the_filing_cover(loaded_client) -> None:
     response = loaded_client.get(f"{BASE}/cover-page")
@@ -135,7 +129,6 @@ def test_ac1_cover_page_returns_the_filing_cover(loaded_client) -> None:
     assert "_row_hash" not in body and "_ingested_at" not in body
 
 
-# AC-2: segment rows carry kind, label and members; `kind` filters.
 @pytest.mark.integration
 def test_ac2_segments_shape_and_kind_filter(loaded_client) -> None:
     body = loaded_client.get(f"{BASE}/segments").json()
@@ -156,7 +149,6 @@ def test_ac2_segments_shape_and_kind_filter(loaded_client) -> None:
     assert {item["member_label"] for item in only_segments["items"]} == {"Americas", "Europe"}
 
 
-# AC-3: text blocks list policies separately; text is returned only on request.
 @pytest.mark.integration
 def test_ac3_text_blocks_policy_filter_and_text_opt_in(loaded_client) -> None:
     body = loaded_client.get(f"{BASE}/text-blocks").json()

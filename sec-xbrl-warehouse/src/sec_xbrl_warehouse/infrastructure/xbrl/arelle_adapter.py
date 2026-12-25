@@ -52,7 +52,6 @@ from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import (
 )
 from sec_xbrl_warehouse.validation.xbrl_validation import ArelleIssueNormalizer
 
-# ponytail: Arelle's legacy registries are process-global; use worker processes for parallelism.
 _ARELLE_LOCK = threading.RLock()
 
 _LABEL_ARCROLE = "http://www.xbrl.org/2003/arcrole/concept-label"
@@ -76,13 +75,6 @@ _FOOTNOTE_ARCROLE = "http://www.xbrl.org/2003/arcrole/fact-footnote"
 
 
 class ArelleExtractor:
-    """Full-fidelity XBRL/iXBRL adapter around Arelle's Python API.
-
-    Arelle types are kept behind `Any` at this boundary because its public Python
-    objects are not comprehensively typed. All values crossing into the domain
-    layer must be converted to immutable Pydantic models.
-    """
-
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._idle: list[_ArelleChild] = []
@@ -96,16 +88,6 @@ class ArelleExtractor:
         extraction_revision: int = 1,
         checkpoint_path: Path | None = None,
     ) -> XbrlExtractionBundle:
-        """Keep the parser's model in a killable process with a finite lifetime.
-
-        Extractions run in warm child processes, each reused for up to
-        `XBRL_ARELLE_CHILD_MAX_TASKS` successful extractions: Arelle, its plugins,
-        and taxonomy package verification load once per child instead of once per
-        filing, while every filing still gets a fresh controller and model. A child
-        that times out, fails, or crashes is never reused. The child writes the
-        bundle as zstd JSON; with `checkpoint_path` that file is kept for the caller
-        (the saved extraction checkpoint), so the bundle is serialized only once.
-        """
         if not entrypoint.is_file():
             raise FileNotFoundError(entrypoint)
         self.settings.ensure_directories()
@@ -148,7 +130,6 @@ class ArelleExtractor:
                     child.stop()
 
     def close(self) -> None:
-        """Stop idle Arelle children (running ones stop when their extraction ends)."""
         with self._idle_lock:
             idle, self._idle = self._idle, []
         for child in idle:
@@ -229,7 +210,6 @@ class ArelleExtractor:
                 roles=roles,
             )
         except Exception as exc:
-            # Retain engine diagnostics even when no bundle can be produced.
             error = exc if isinstance(exc, XbrlExtractionError) else XbrlExtractionError(str(exc))
             error.validation_issues = self._extract_validation_issues(log_records, filing)
             if error is exc:
@@ -244,7 +224,6 @@ class ArelleExtractor:
                 controller.close()
 
     def _create_controller(self) -> tuple[Any, list[dict[str, Any]]]:
-        """Create a headless Arelle controller and structured log sink."""
         from arelle import Cntlr, PackageManager, PluginManager
         from arelle.ModelFormulaObject import FormulaOptions
         from arelle.ModelValue import qname
@@ -301,7 +280,6 @@ class ArelleExtractor:
             for plugin in dict.fromkeys(plugins):
                 if PluginManager.addPluginModule(plugin) is None:
                     raise XbrlExtractionError(f"Cannot load configured Arelle plugin: {plugin}")
-            # The SEC `ixt-sec` registry is always on; EDGAR filings depend on it.
             if PluginManager.addPluginModule(str(Path(sec_transforms.__file__).resolve())) is None:
                 raise XbrlExtractionError("Cannot load the SEC inline transformation registry")
             controller.modelManager.customTransforms = None
@@ -340,8 +318,6 @@ class ArelleExtractor:
                         f"Taxonomy package checksum mismatch: {package.filename}"
                     )
                 if status.state == "missing" and not strict:
-                    # Development hosts may run before `taxonomy sync`; the taxonomy
-                    # then resolves through the allowlisted web cache.
                     missing_packages.append(package.package_id)
                     continue
                 if status.state != "ok" or package.path is None:
@@ -383,13 +359,6 @@ class ArelleExtractor:
         return controller, records
 
     def _load_model(self, controller: Any, entrypoint: Path) -> Any:
-        """Load the local entrypoint and return `ModelXbrl`.
-
-        Local references may reach anywhere under the filing root: the entrypoint's
-        directory, or for a report in an XBRL report package (`<top>/reports/...`)
-        the package's top directory, whose `META-INF/catalog.xml` remappings are
-        registered too.
-        """
         from arelle import PackageManager
         from arelle.FileSource import FileSource
         from arelle.UrlUtil import IXDS_DOC_SEPARATOR, IXDS_SURROGATE
@@ -400,8 +369,6 @@ class ArelleExtractor:
             _register_report_package(PackageManager.packagesConfig, package_root)
         source = str(entrypoint)
         if entrypoint.suffix.lower() in {".htm", ".html"}:
-            # Only inline XBRL documents join the document set; exhibits and
-            # rendered pages in the same directory are not XBRL inputs.
             documents = sorted(
                 path
                 for path in entrypoint.parent.iterdir()
@@ -442,7 +409,6 @@ class ArelleExtractor:
             for url, doc in (model_xbrl.urlDocs or {}).items()
             if doc is not None
         )
-        # Arelle package version is stable across the install.
         from importlib.metadata import version as _pkg_version
 
         try:
@@ -471,7 +437,6 @@ class ArelleExtractor:
         )
 
     def _extract_metadata(self, model_xbrl: Any, entrypoint: Path) -> XbrlDocumentMetadata:
-        """Compatibility alias for `_extract_document_metadata`."""
         return self._extract_document_metadata(model_xbrl, entrypoint)
 
     def _extract_contexts(self, model_xbrl: Any) -> tuple[XbrlContext, ...]:
@@ -611,8 +576,6 @@ class ArelleExtractor:
             is_nil = bool(getattr(fact, "isNil", False))
             is_numeric = bool(getattr(fact, "isNumeric", False))
             transformed = getattr(fact, "value", raw_value)
-            # A failed inline transformation yields Arelle's error sentinel. Arelle
-            # has already logged the diagnostic; keep raw_value and store no typed value.
             failed = not is_nil and _is_transform_error(fact, transformed)
             value_kind, typed = _coerce_fact_value(
                 None if failed else str(transformed) if not is_nil else raw_value,
@@ -645,12 +608,10 @@ class ArelleExtractor:
             namespace = str(getattr(fact_qname, "namespaceURI", "") or "")
             facts.append(
                 XbrlFact(
-                    fact_id="",  # assigned after duplicate grouping
+                    fact_id="",
                     concept_namespace=namespace,
                     concept_name=str(getattr(fact_qname, "localName", "") or ""),
                     concept_qname=str(fact_qname),
-                    # The concept's own namespace. `concept.namespaceURI` is the
-                    # namespace of its xs:element declaration (XML Schema, "2001").
                     taxonomy_version=_taxonomy_version(namespace, model_xbrl),
                     context_id=str(fact.contextID or ""),
                     context_hash=context.context_hash if context else "",
@@ -810,11 +771,6 @@ class ArelleExtractor:
     def _extract_roles(
         self, model_xbrl: Any, relationships: tuple[XbrlRelationship, ...]
     ) -> tuple[XbrlRole, ...]:
-        """Role types the filing declares or uses in its relationship networks.
-
-        Roles declared only by standard taxonomies and not used by this filing's
-        arcs are left out, so a filing's roles stay a few dozen rows.
-        """
         used = {relationship.link_role_uri for relationship in relationships}
         roles: list[XbrlRole] = []
         for role_uri, role_types in sorted((getattr(model_xbrl, "roleTypes", None) or {}).items()):
@@ -857,18 +813,10 @@ class ArelleExtractor:
         log_records: Iterable[dict[str, Any]],
         filing: FilingRef,
     ) -> tuple[ValidationIssue, ...]:
-        """Compatibility entry point named in the engineering handoff."""
         return self._extract_validation_issues(log_records, filing)
 
 
-# ---------------------------------------------------------------------------
-# Arelle object helpers (kept in this module; never leak into the domain layer)
-# ---------------------------------------------------------------------------
-
-
 class _ArelleChild:
-    """A warm extraction process and the parent's end of its task pipe."""
-
     def __init__(self, process: Any, connection: Any) -> None:
         self.process = process
         self.connection = connection
@@ -887,8 +835,6 @@ class _ArelleChild:
             self.process.close()
 
 
-# Settings and environment variables the parser child must not hold: it parses
-# untrusted filings, so it gets no database, object-store, or API credentials.
 _CHILD_SECRET_ENV = re.compile(
     r"(PASSWORD|SECRET|DSN|API_KEY|ACCESS_KEY|REFRESH_TOKEN|PRIVATE_KEY|CREDENTIALS|GDRIVE)",
     re.IGNORECASE,
@@ -896,7 +842,6 @@ _CHILD_SECRET_ENV = re.compile(
 
 
 def child_settings(settings: Settings) -> Settings:
-    """`settings` without credentials, for the Arelle child process."""
     return settings.model_copy(
         update={
             "postgres_dsn": SecretStr(""),
@@ -917,12 +862,10 @@ def child_settings(settings: Settings) -> Settings:
 
 
 def _extract_child(settings: Settings, connection: Any) -> None:
-    """Child loop: run one extraction per task until the parent closes the pipe."""
     import os
 
     for name in [name for name in os.environ if _CHILD_SECRET_ENV.search(name)]:
         del os.environ[name]
-    # ponytail: Linux enforces address-space limits; macOS/Windows use the Compose memory limit.
     if sys.platform == "linux":
         import resource
 
@@ -951,21 +894,12 @@ def _extract_child(settings: Settings, connection: Any) -> None:
 
 
 def _reset_arelle_registries() -> None:
-    """Clear Arelle's process-global plugin and package registries.
-
-    `PluginManager.init` and `PackageManager.init` only build a configuration when
-    none exists, so a reused process would otherwise start a filing with the
-    previous filing's registrations; after this it starts like a new process.
-    """
     from arelle import PackageManager, PluginManager
 
     PluginManager.close()
     PackageManager.reset()
 
 
-# Taxonomy packages verified in this process, keyed by file identity and pin. A warm
-# Arelle child hashes each package once instead of once per filing; a replaced file
-# changes size, mtime, or inode and is verified again.
 _VERIFIED_PACKAGES: dict[tuple[object, ...], Any] = {}
 
 
@@ -990,8 +924,6 @@ def _check_package_once(package: TaxonomyPackage) -> Any:
     return status
 
 
-# Arelle logs these and keeps going, silently omitting facts whose schemas
-# did not load. Treat them as a failed extraction instead of a partial one.
 _INCOMPLETE_DTS_CODES = frozenset(
     {"FileNotLoadable", "webCache:unsuccessfulRetrieval", "ix11.12.1.2:missingReferences"}
 )
@@ -1011,12 +943,6 @@ _INLINE_XBRL_NAMESPACES = frozenset(
 
 
 def _declares_inline_xbrl(path: Path) -> bool:
-    """Return whether `path` declares the inline XBRL namespace.
-
-    Streams the document without entity resolution or network access and stops
-    at the first inline declaration. Documents that are not well-formed XML
-    before any such declaration (typical of exhibits) are not inline XBRL.
-    """
     from lxml import etree
 
     try:
@@ -1039,12 +965,6 @@ def _declares_inline_xbrl(path: Path) -> bool:
 
 
 def _register_prefix_sources(packages_config: Any, sources: list[TaxonomyPackage]) -> None:
-    """Add verified archive/file mappings and http/https twins to Arelle's remappings.
-
-    Taxonomy packages declare one scheme in their catalogs; filings use either,
-    so each package prefix also maps under the other scheme. Two enabled
-    sources may not claim the same prefix.
-    """
     remappings: dict[str, str] = packages_config["remappings"]
     for prefix, target in list(remappings.items()):
         if prefix.startswith(("http://", "https://")):
@@ -1063,11 +983,6 @@ _CATALOG_NS = "{urn:oasis:names:tc:entity:xmlns:xml:catalog}"
 
 
 def report_package_root(entrypoint: Path) -> Path | None:
-    """The top directory of the XBRL report package holding `entrypoint`, if any.
-
-    A report package keeps its reports in `<top>/reports/` (one subdirectory per
-    multi-document report) and its metadata in `<top>/META-INF/`.
-    """
     for directory in entrypoint.parents[:2]:
         if directory.name.lower() == "reports" and (directory.parent / "META-INF").is_dir():
             return directory.parent
@@ -1075,11 +990,6 @@ def report_package_root(entrypoint: Path) -> Path | None:
 
 
 def _register_report_package(packages_config: Any, root: Path) -> None:
-    """Map the report package's own catalog rewrites (its extension taxonomy) locally.
-
-    Targets must stay inside the package, and a filer's catalog can't remap a prefix
-    that a pinned taxonomy source already serves.
-    """
     from lxml import etree
 
     catalog = root / "META-INF" / "catalog.xml"
@@ -1120,7 +1030,6 @@ _W3C_SCHEMAS = {
 
 
 def _restrict_taxonomy_access(cache: Any, settings: Settings) -> None:
-    """Use pinned caches first and enforce policy on initial requests and redirects."""
     original = cache.getfilename
     allowed = frozenset(settings.allowed_taxonomy_hosts)
     original_cache_path = getattr(cache, "urlToCacheFilepath", None)
@@ -1164,9 +1073,6 @@ def _restrict_taxonomy_access(cache: Any, settings: Settings) -> None:
             time.sleep(max(0.0, self.next_request - time.monotonic()))
             self.next_request = time.monotonic() + 1 / settings.sec_max_requests_per_second
             request.add_header("User-Agent", settings.sec_user_agent)
-            # Arelle inflates gzip without an output bound; require unencoded responses.
-            # Arelle sends its own Accept-Encoding as an unredirected header, which
-            # urllib sends in preference to ordinary headers, so override both.
             request.add_header("Accept-Encoding", "identity")
             request.add_unredirected_header("Accept-Encoding", "identity")
             return request
@@ -1220,8 +1126,6 @@ def _restrict_taxonomy_access(cache: Any, settings: Settings) -> None:
             return None
         normalized = cache.normalizeUrl(url, base) if base or kwargs.get("normalize") else url
         parsed = urlsplit(normalized)
-        # W3C's xml.xsd (imported by the taxonomy package schema and others) is
-        # shipped with the application and never fetched.
         if parsed.scheme in {"http", "https"} and parsed.hostname == "www.w3.org":
             local_schema = _W3C_SCHEMAS.get(parsed.path)
             if local_schema is not None:
@@ -1264,8 +1168,6 @@ def _restrict_taxonomy_access(cache: Any, settings: Settings) -> None:
             or parsed.password is not None
         ):
             raise XbrlExtractionError(f"Unlisted taxonomy host: {parsed.hostname}")
-        # HTTP namespace/schema references may resolve to approved local caches;
-        # any actual network request is upgraded to HTTPS and checked again on redirect.
         for cache_root in (cache.cacheDir, cache.builtInCacheDir):
             cached = Path(
                 cache.normalizeFilepath(
@@ -1297,13 +1199,11 @@ _ROLE_SORT_CODE = re.compile(r"^\s*(\d+)")
 
 
 def role_sort_code(definition: str | None) -> str | None:
-    """Leading digits of a role definition ("100000 - Statement - ..." -> "100000")."""
     match = _ROLE_SORT_CODE.match(definition or "")
     return match.group(1) if match else None
 
 
 def role_category(definition: str | None) -> str:
-    """Middle token of the SEC "<code> - <Category> - <Title>" convention, lower-cased."""
     parts = [part.strip() for part in (definition or "").split(" - ")]
     if len(parts) >= 3 and parts[1]:
         category = parts[1].lower()
@@ -1407,7 +1307,6 @@ def _is_transform_error(fact: Any, value: Any) -> bool:
 
 
 def _transform_registries(model_xbrl: Any) -> list[dict[str, str]]:
-    """List the inline transformation registries available to this extraction."""
     from importlib.metadata import version as package_version
 
     from arelle.FunctionIxt import ixtNamespacesByVersion
@@ -1440,7 +1339,6 @@ def _transform_registries(model_xbrl: Any) -> list[dict[str, str]]:
 
 
 def _fact_raw_value(fact: Any) -> str | None:
-    """Return the lexical text of a fact where available."""
     if getattr(fact, "isNil", False):
         return None
     raw_value = getattr(fact, "rawValue", None)
@@ -1463,11 +1361,8 @@ def _coerce_fact_value(
     if is_numeric:
         try:
             value = Decimal(str(raw_value))
-            # Arrow decimals cannot store INF/NaN; the as-filed lexical remains intact.
             return FactValueKind.NUMERIC, value if value.is_finite() else None
         except Exception:
-            # Arelle reports invalid inline transformations in its validation log.
-            # Preserve the fact and its as-filed lexical value instead of aborting the filing.
             return FactValueKind.NUMERIC, None
     normalized = base_xsd_type.lower()
     if "boolean" in normalized or "bool" in normalized:
@@ -1509,7 +1404,6 @@ def _tuple_path(fact: Any) -> str | None:
 
 
 def _assign_fact_identity(facts: list[XbrlFact], *, accession: str = "") -> list[XbrlFact]:
-    """Assign duplicate ordinals and deterministic fact IDs."""
     groups: dict[str, list[XbrlFact]] = {}
     for fact in facts:
         groups.setdefault(_fact_duplicate_hash(fact), []).append(fact)
@@ -1784,7 +1678,6 @@ def _as_date(value: Any) -> date | None:
 
 
 def _extract_codes(message: str) -> str:
-    """Extract the first bracketed code list from an Arelle log message."""
     import re
 
     match = re.search(r"\[\[(.*?)\]\]", message)
@@ -1795,7 +1688,6 @@ def _extract_codes(message: str) -> str:
 
 
 def _qname_attribute(value: Any, name: str) -> Any:
-    """Read a QName attribute safely from an `Any` Arelle object."""
     if value is None:
         return None
     attr = getattr(value, name, None)
@@ -1811,7 +1703,6 @@ def _json_safe(value: Any) -> Any:
 
 
 def semantic_hash(payload: Any) -> str:
-    """Stable SHA-256 over a JSON-compatible semantic payload."""
     encoded = json.dumps(
         payload,
         sort_keys=True,

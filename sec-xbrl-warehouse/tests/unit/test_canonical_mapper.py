@@ -217,11 +217,9 @@ def test_mapping_batches_cache_lookups_but_check_each_facts_period():
     assert len(mapped) == 1000
     assert repo.lookup_calls == 1
     assert repo.review_calls == 1
-    # A new invocation sees newly approved/revoked mappings.
     repo.mappings = []
     assert asyncio.run(mapper.map_batch(facts, _filing(), extraction_revision=1)) == ()
     assert repo.lookup_calls == 2
-    # One incompatible review, then one review for the concept's 1001 unmapped facts.
     assert repo.batch_calls == 2
     assert repo.reviews[-1][3]["fact_count"] == 1001
     assert len(repo.reviews[-1][3]["sample_fact_ids"]) == 5

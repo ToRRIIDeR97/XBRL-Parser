@@ -18,8 +18,6 @@ from sec_xbrl_warehouse.ingestion.bulk_loader import BulkArtifactLoader
 
 
 class IngestionOrchestrator:
-    """Create deterministic plans and enqueue idempotent ingestion jobs."""
-
     def __init__(
         self,
         control: ControlRepository,
@@ -74,7 +72,6 @@ class IngestionOrchestrator:
         to_year: int,
         catalog_url: str,
     ) -> BackfillPlan:
-        """Compatibility alias for callers created before `plan_backfill`."""
         return self.plan_backfill(
             dataset=dataset,
             artifacts=artifacts,
@@ -86,12 +83,6 @@ class IngestionOrchestrator:
     async def enqueue_backfill(
         self, plan: BackfillPlan, *, refresh_unversioned: bool = False
     ) -> tuple[str, ...]:
-        """Enqueue download jobs; workers enqueue load jobs after acquisition.
-
-        Every payload carries the immutable snapshot identity: the semantic plan
-        checksum, plan version, and catalog URL. A stable pre-download
-        idempotency key keeps re-enqueueing the same plan safe.
-        """
         job_ids: list[str] = []
         for artifact in plan.artifacts:
             revision_payload: dict[str, Any] = {
@@ -161,12 +152,6 @@ class IngestionOrchestrator:
     async def run_artifact_job(
         self, payload: dict[str, object], *, job_id: UUID | None = None
     ) -> dict[str, object]:
-        """Run one versioned bulk artifact job from its checkpoint.
-
-        Validates the payload schema, acquires the bronze ZIP (or re-uses it),
-        invokes `BulkArtifactLoader`, and returns a small result object. The
-        worker re-enqueues reconciliation after all tables load.
-        """
         if self.loader is None:
             raise JobStateError("BulkArtifactLoader is not wired into this orchestrator")
         if "artifact" not in payload:
@@ -203,7 +188,6 @@ class IngestionOrchestrator:
         artifact_id: str,
         expected_rows: dict[str, int] | None = None,
     ) -> dict[str, object]:
-        """Run final source/silver/gold checks and promote artifact state."""
         if self.loader is None:
             raise JobStateError("BulkArtifactLoader is not wired into this orchestrator")
         try:
@@ -233,7 +217,6 @@ def backfill_plan_checksum(
     to_year: int,
     catalog_url: str,
 ) -> str:
-    """Hash semantic plan content, excluding the non-deterministic generation time."""
     payload = {
         "dataset": dataset.value,
         "from_year": from_year,

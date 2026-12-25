@@ -76,7 +76,6 @@ class SourceArtifactRef(DomainModel):
 
 
 class FilingRef(DomainModel):
-    # `accession` is a filing key and `cik` an entity key (domain/sources.py).
     accession: str = Field(pattern=FILING_KEY_PATTERN, max_length=FILING_KEY_MAX_LENGTH)
     cik: int = Field(ge=0)
     company_name: str
@@ -140,8 +139,6 @@ class PackageMember(DomainModel):
     checksum_sha256: str | None = None
     is_primary_document: bool = False
     is_xbrl_entrypoint: bool = False
-    # Listed archive (`<accession>-xbrl.zip`) this member was expanded from;
-    # None for files fetched directly from the filing directory.
     source_archive: str | None = None
 
 
@@ -185,7 +182,6 @@ class ValidationIssue(DomainModel):
     line: int | None = None
     column: int | None = None
     details: dict[str, Any] = Field(default_factory=dict)
-    # Filing extraction revision that produced the issue; None for bulk loads.
     extraction_revision: int | None = None
 
 

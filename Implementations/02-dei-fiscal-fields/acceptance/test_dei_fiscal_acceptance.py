@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 02-dei-fiscal-fields."""
-
 from __future__ import annotations
 
 import asyncio
@@ -198,7 +196,6 @@ def _fiscal_columns(warehouse: _Warehouse) -> set[tuple[object, object]]:
     return set(zip(table.column("fiscal_year").to_pylist(), table.column("fiscal_period").to_pylist()))
 
 
-# AC-1: real Arelle output for dei facts populates every fact row and the control record.
 @pytest.mark.arelle
 def test_ac1_dei_focus_from_real_extraction_reaches_rows_and_control(tmp_path: Path) -> None:
     from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import ArelleExtractor
@@ -224,7 +221,6 @@ def test_ac1_dei_focus_from_real_extraction_reaches_rows_and_control(tmp_path: P
     )
 
 
-# AC-2: dei values are authoritative; a disagreeing discovery value is reported.
 def test_ac2_dei_overrides_discovery_values_and_records_mismatch() -> None:
     filing = _filing(fiscal_year=2024, fiscal_period="Q4")
     bundle = _bundle(

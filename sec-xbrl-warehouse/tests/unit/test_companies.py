@@ -43,7 +43,6 @@ def test_enrichment_refetches_stale_companies_only_with_max_age() -> None:
             self.saved.append(company.cik)
 
     http, control = _Http(), _Control()
-    # Staleness is measured from now, not from the (possibly historical) as_of date.
     stored = asyncio.run(
         enrich_companies(
             control,

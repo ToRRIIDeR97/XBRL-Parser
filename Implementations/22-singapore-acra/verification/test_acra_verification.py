@@ -1,5 +1,3 @@
-"""Independent verification tests for 22-singapore-acra."""
-
 from __future__ import annotations
 
 import sys
@@ -20,13 +18,12 @@ def request():
     return DiscoveryRequest(filed_from=None, filed_to=None, entity=None, forms=())
 
 
-# AC-2: the three UEN shapes are accepted; malformed or lower-case ones are skipped.
 @pytest.mark.parametrize(
     ("uen", "accepted"),
     [
-        ("53312345D", True),  # business (8 digits + letter)
-        ("201912345K", True),  # local company (9 digits + letter)
-        ("T08LL1234A", True),  # other entities (T/S/R, year, type, serial, letter)
+        ("53312345D", True),
+        ("201912345K", True),
+        ("T08LL1234A", True),
         ("S99PF0001Z", True),
         ("201912345k", False),
         ("2019123456", False),
@@ -44,7 +41,6 @@ async def test_ac2_uen_shapes(tmp_path, uen, accepted) -> None:
     assert bool(filings) is accepted
 
 
-# AC-4: `inbox check` knows the acra profile.
 def test_ac4_inbox_check_acra(tmp_path, monkeypatch) -> None:
     from typer.testing import CliRunner
 
@@ -65,7 +61,6 @@ def test_ac4_inbox_check_acra(tmp_path, monkeypatch) -> None:
     assert "FS-2" in result.output and "1 valid, 1 problems" in result.output
 
 
-# AC-1: enabling `acra` is a valid source setting.
 def test_ac1_enable_setting() -> None:
     settings = Settings(_env_file=None, env="test", enabled_sources=("sec", "acra"))
     assert "acra" in settings.enabled_sources

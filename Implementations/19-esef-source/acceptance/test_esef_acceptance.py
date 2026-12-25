@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 19-esef-source."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -51,7 +49,6 @@ def request(**values):
     return DiscoveryRequest(**{"filed_from": None, "filed_to": None, "entity": None, "forms": (), **values})
 
 
-# AC-1: discovery pages newest-first, keeps the window, stops once past it.
 async def test_ac1_discovery_window_and_mapping(tmp_path) -> None:
     pages, packages = two_page_feed()
     fake = FakeFxo(pages, packages)
@@ -68,13 +65,12 @@ async def test_ac1_discovery_window_and_mapping(tmp_path) -> None:
     assert first.is_inline_xbrl is True
     assert first.archive_directory_url == f"https://{HOST}/{LEI_A}/2023-12-31/ESEF/GB/0"
     assert {company.name for company in result.companies} == {"KAINOS GROUP PLC", "Example Holdings SE"}
-    assert len(fake.requests) == 2  # page 2 reaches 2024-03-15, before the window: stop
+    assert len(fake.requests) == 2
     for sent in fake.requests:
         assert sent.url.params["sort"] == "-date_added"
         assert sent.url.params["include"] == "entity"
 
 
-# AC-1: an LEI in the request keeps only that issuer's filings.
 async def test_ac1_entity_filter(tmp_path) -> None:
     pages, packages = two_page_feed()
     adapter, _ = adapter_for(tmp_path, FakeFxo(pages, packages))
@@ -84,7 +80,6 @@ async def test_ac1_entity_filter(tmp_path) -> None:
     assert [filing.accession for filing in result.filings] == [f"esef-{FXO_B}"]
 
 
-# AC-2: the package is checked against the published SHA-256 and stored as one archive.
 async def test_ac2_download_stores_the_report_package(tmp_path) -> None:
     from sec_xbrl_warehouse.ingestion.filing_downloader import filing_package_key
 
@@ -102,13 +97,12 @@ async def test_ac2_download_stores_the_report_package(tmp_path) -> None:
     assert len(entrypoints) == 1 and entrypoints[0].endswith(f"reports/{LEI_A}-2023-12-31-en.xhtml")
 
 
-# AC-2: a package whose bytes don't match the published digest is rejected and not stored.
 async def test_ac2_checksum_mismatch_is_rejected(tmp_path) -> None:
     from sec_xbrl_warehouse.exceptions import ArtifactIntegrityError
 
     pages, packages = two_page_feed()
     for path in packages:
-        packages[path] = report_package(LEI_A, "1999-12-31")  # different bytes, same URL
+        packages[path] = report_package(LEI_A, "1999-12-31")
     adapter, store = adapter_for(tmp_path, FakeFxo(pages, packages))
     filing = (await adapter.discover(request(filed_from=date(2024, 4, 1), filed_to=date(2024, 4, 30)))).filings[0]
     with pytest.raises(ArtifactIntegrityError):
@@ -116,14 +110,12 @@ async def test_ac2_checksum_mismatch_is_rejected(tmp_path) -> None:
     assert not list(store.list_objects("bronze/esef/"))
 
 
-# AC-3: ESEF reports are annual; the fiscal year is the reporting period's end year.
 def test_ac3_fiscal_focus_is_annual(tmp_path) -> None:
     adapter, _ = adapter_for(tmp_path, FakeFxo([], {}))
     enriched, _ = adapter.fiscal_focus(esef_bundle(report_date=date(2023, 12, 31)))
     assert (enriched.filing.fiscal_year, enriched.filing.fiscal_period) == (2023, "FY")
 
 
-# AC-4: the ESEF client talks only to filings.xbrl.org and has its own lock.
 def test_ac4_policy() -> None:
     from sec_xbrl_warehouse.infrastructure.http.egress_lock import lock_name
     from sec_xbrl_warehouse.sources.esef import ESEF_POLICY, LEI_SCHEME

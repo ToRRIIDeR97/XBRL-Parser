@@ -104,7 +104,6 @@ def test_cover_page_prefers_plain_shares_and_reads_raw_text_values() -> None:
                 ),
                 _fact(DEI, "DocumentPeriodEndDate", "2025-09-27", text=True),
                 _fact(DEI, "AmendmentFlag", "true", text=True),
-                # A look-alike namespace is not dei.
                 _fact("http://example.com/dei/2025", "TradingSymbol", "NOPE", text=True),
             ]
         )
@@ -162,7 +161,6 @@ def test_segment_rows_label_fallback_order_and_exclusions() -> None:
     rows = segment_rows(
         _bundle(
             [
-                # Geography listed first still yields the segment as the primary member.
                 _fact(GAAP, "Revenues", 40, dims=(geography, segment)),
                 _fact(GAAP, "Revenues", 40, dims=(geography, segment), ordinal=2),
                 _fact(
@@ -183,7 +181,6 @@ def test_segment_rows_label_fallback_order_and_exclusions() -> None:
                         _dim(GAAP, "RestatementAxis", SRT, "ScenarioPreviouslyReportedMember"),
                     ),
                 ),
-                # A look-alike axis namespace is not allowlisted.
                 _fact(
                     GAAP,
                     "Revenues",
@@ -252,7 +249,6 @@ def _security(name, value, member):
 
 
 def test_multi_security_cover_takes_ticker_and_exchange_from_common_stock() -> None:
-    # AAPL-shaped: listed notes come first in document order, then common stock.
     page = cover_page(
         _bundle(
             [
@@ -278,7 +274,6 @@ def test_multi_security_cover_takes_ticker_and_exchange_from_common_stock() -> N
 
 
 def test_cover_security_fallbacks() -> None:
-    # Common stock found by its 12(b) title; else the first listed security.
     titled = cover_page(
         _bundle(
             [
@@ -301,7 +296,6 @@ def test_cover_security_fallbacks() -> None:
         )
     )
     assert (first.trading_symbol, first.exchange) == ("XPRA", "NYSE")
-    # A non-dimensional ticker wins; the exchange comes from the matching security.
     plain = cover_page(
         _bundle(
             [

@@ -1,5 +1,3 @@
-"""Routes discovery, package downloads, and fiscal focus to the filing's source adapter."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
@@ -15,8 +13,6 @@ from sec_xbrl_warehouse.sources.base import SourceAdapter, SourcePolicy, check_d
 
 
 class PackageArchive(Protocol):
-    """Source-neutral bronze package handling (`FilingPackageDownloader` without HTTP)."""
-
     def materialize_package(self, manifest: FilingPackageManifest, destination: Path) -> Path: ...
 
     def archive_package(
@@ -25,13 +21,6 @@ class PackageArchive(Protocol):
 
 
 class SourceRegistry:
-    """The enabled source adapters, keyed by source code.
-
-    Also the ingestor's package store: `download_package` goes to the filing's
-    adapter, while `materialize_package` and `archive_package` (stored archives,
-    no network) go to the shared `packages` handler.
-    """
-
     def __init__(
         self, adapters: Iterable[SourceAdapter], *, packages: PackageArchive | None = None
     ) -> None:
@@ -51,7 +40,6 @@ class SourceRegistry:
         return tuple(sorted(self._adapters))
 
     def adapter(self, code: str) -> SourceAdapter:
-        """The adapter for `code`; `UnsupportedSourceError` if it isn't enabled."""
         adapter = self._adapters.get(code) if isinstance(code, str) else None
         if adapter is None:
             raise UnsupportedSourceError(
@@ -60,7 +48,6 @@ class SourceRegistry:
         return adapter
 
     def adapter_for(self, filing_key: str) -> SourceAdapter:
-        """The adapter for a filing key's source (`ValueError` for an invalid key)."""
         return self.adapter(filing_source(filing_key))
 
     async def download_package(self, filing: FilingRef) -> FilingPackageManifest:
@@ -86,7 +73,6 @@ class SourceRegistry:
 
 
 def source_policies(settings: Settings) -> dict[str, SourcePolicy]:
-    """Every implemented source's HTTP policy by code; their host allowlists are disjoint."""
     from sec_xbrl_warehouse.infrastructure.http.sec_client import sec_policy
     from sec_xbrl_warehouse.sources.dart import dart_policy
     from sec_xbrl_warehouse.sources.edinet import edinet_policy

@@ -1,8 +1,3 @@
--- Identity hashes (fact_id, context_hash, ...) and _row_hash are SHA-256 digests stored
--- as 32 raw bytes (FixedString(32)); the v_* views return them as lower-case hex.
--- raw_value is NULL when it equals the typed value; raw_value_scale then records how to
--- render it (see docs/DATA_MODEL.md). Silver Parquet keeps hex and every raw value.
-
 CREATE TABLE IF NOT EXISTS {{database}}.xbrl_contexts
 (
     accession String,
@@ -154,7 +149,6 @@ ENGINE = ReplacingMergeTree(extraction_revision)
 ORDER BY (accession, extraction_revision, footnote_id)
 SETTINGS index_granularity = 8192, default_compression_codec = 'ZSTD(3)';
 
--- Written last: readers never observe a partially loaded extraction revision.
 CREATE TABLE IF NOT EXISTS {{database}}.xbrl_extractions
 (
     accession String,

@@ -15,8 +15,6 @@ from sec_xbrl_warehouse.infrastructure.storage.hashing import stable_json_hash
 
 
 class BulkArtifactDownloader:
-    """Acquire SEC bulk ZIPs into immutable bronze storage."""
-
     def __init__(
         self,
         settings: Settings,
@@ -28,14 +26,6 @@ class BulkArtifactDownloader:
         self.object_store = object_store
 
     async def download(self, artifact: DatasetArtifact) -> tuple[StoredObject, dict[str, str]]:
-        """Download, checksum, test ZIP integrity, and archive one artifact.
-
-        If the object key for the artifact already exists (matching the catalog
-        checksum when known), no network transfer occurs. Otherwise the download
-        is resumable: the ETag/Last-Modified headers from the prior attempt are
-        sent as conditional headers, so an unchanged server object is not
-        re-transferred.
-        """
         self.settings.ensure_directories()
         filename = DatasetArtifact.safe_filename(artifact.filename)
         identity = stable_json_hash(artifact.model_dump(mode="json"))
@@ -63,7 +53,6 @@ class BulkArtifactDownloader:
             expected_sha256=artifact.checksum_sha256,
         )
         key = bronze_bulk_key(artifact, sha256)
-        # Archive source bytes before validation so malformed inputs remain recoverable.
         stored = await asyncio.to_thread(
             self.object_store.put_file,
             destination,
@@ -81,8 +70,6 @@ class BulkArtifactDownloader:
 
 
 class _ZipInput(io.BufferedReader):
-    """Bound central-directory allocation before ZipFile materializes its entries."""
-
     def __init__(self, path: Path, max_read_bytes: int) -> None:
         super().__init__(io.FileIO(path, "r"))
         self.max_read_bytes = max_read_bytes

@@ -19,7 +19,6 @@ MONETARY_MEASURES = {
 
 
 def normalize_numeric_value(fact: XbrlFact, *, sign_multiplier: int = 1) -> Decimal | None:
-    """Apply only an explicitly justified sign convention to a numeric fact."""
     if sign_multiplier not in {-1, 0, 1}:
         raise ValueError("sign_multiplier must be -1, 0, or 1")
     if fact.value_kind is not FactValueKind.NUMERIC or fact.value_decimal is None:
@@ -37,7 +36,6 @@ def _normalize_unit_measures(numerators: tuple[str, ...], denominators: tuple[st
 
 
 def normalize_unit(fact: XbrlFact) -> str | None:
-    """Return a query-friendly unit while preserving the raw unit on the fact."""
     if fact.unit is None:
         return None
     return _normalize_unit_measures(fact.unit.numerator_measures, fact.unit.denominator_measures)

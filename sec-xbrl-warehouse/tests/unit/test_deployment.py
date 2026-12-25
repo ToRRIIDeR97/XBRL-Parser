@@ -20,7 +20,6 @@ def test_bucket_setup_quotes_credentials_and_fails_closed(tmp_path, fail_step):
     entrypoint = services["minio-init"]["entrypoint"]
     marker = tmp_path / "injected"
     password = f"password with spaces; touch {marker}; $(touch {marker})"
-    # Exercise the actual Compose shell script, substituting a local mc function.
     script = """mc() {
         printf '%s\\n' "$@" >> "$CALLS"
         [ "$1" != "$FAIL_STEP" ]
@@ -73,7 +72,6 @@ def test_workers_use_least_privilege_identities_and_parse_has_no_internet():
         assert environment["XBRL_POSTGRES_DSN"].startswith("postgresql+asyncpg://xbrl_worker:")
         assert environment["XBRL_CLICKHOUSE_USERNAME"] == "xbrl_writer"
         assert environment["XBRL_OBJECT_STORE_ACCESS_KEY"].startswith("${XBRL_WORKER_")
-        # `.env` holds owner and root credentials; the workers' environment blanks them.
         for secret in ("POSTGRES_PASSWORD", "CLICKHOUSE_PASSWORD", "MINIO_ROOT_PASSWORD"):
             assert environment[secret] == ""
     assert services["worker-parse"]["networks"] == ["backend"]
@@ -147,7 +145,6 @@ def test_gdrive_compose_override_and_arelle_secret_scrubbing():
     )
 
     override_raw = Path("docker-compose.gdrive.yml").read_text(encoding="utf-8")
-    # PyYAML does not know Compose's `!override` tag; strip it for structural checks.
     override = yaml.safe_load(override_raw.replace("!override", ""))["services"]
     assert override["minio"]["profiles"] == ["minio-disabled"]
     assert override["minio-init"]["profiles"] == ["minio-disabled"]

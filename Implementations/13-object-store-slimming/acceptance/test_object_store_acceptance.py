@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 13-object-store-slimming."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +14,6 @@ from sec_xbrl_warehouse.ingestion.filing_downloader import FilingPackageDownload
 from sec_xbrl_warehouse.ingestion.incremental import IncrementalFilingIngestor
 
 
-# AC-1
 def test_ac1_extraction_checkpoint_is_compressed_and_resumable(tmp_path: Path) -> None:
     config = settings(tmp_path)
     store = LocalObjectStore(tmp_path / "objects", "sec-xbrl")
@@ -42,7 +39,6 @@ def test_ac1_extraction_checkpoint_is_compressed_and_resumable(tmp_path: Path) -
     assert stored <= plain.stat().st_size // 4
 
 
-# AC-2
 async def test_ac2_bronze_stores_one_package_archive_not_loose_members(tmp_path: Path) -> None:
     files = {"example-20251231.htm": b"<html>inline</html>" * 50, "example-20251231.xsd": b"<schema/>" * 50}
     store = LocalObjectStore(tmp_path / "objects", "sec-xbrl")

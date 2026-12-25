@@ -11,11 +11,6 @@ from sec_xbrl_warehouse.domain.xbrl import DimensionMember
 def canonicalize_dimensions(
     dimensions: Iterable[DimensionMember],
 ) -> tuple[DimensionMember, ...]:
-    """Sort dimensions deterministically and reject duplicate axes.
-
-    Both explicit and typed dimensions are retained. Namespace URIs, not display
-    prefixes, define identity.
-    """
     if isinstance(dimensions, tuple):
         if not dimensions:
             return dimensions

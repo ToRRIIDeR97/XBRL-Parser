@@ -1,5 +1,3 @@
-"""Worker-visible acceptance tests for 09-sec-egress-lock."""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +36,6 @@ def _client(lock, calls: list[str]) -> SecHttpClient:
     return SecHttpClient(settings, transport, egress_lock=lock)
 
 
-# AC-2
 async def test_ac2_lock_taken_once_before_first_request_and_released_on_exit() -> None:
     lock, calls = _FakeLock(), []
     async with _client(lock, calls) as http:
@@ -50,7 +47,6 @@ async def test_ac2_lock_taken_once_before_first_request_and_released_on_exit() -
     assert len(calls) == 2
 
 
-# AC-2
 async def test_ac2_busy_lock_blocks_request_before_it_is_sent() -> None:
     from sec_xbrl_warehouse.infrastructure.http.egress_lock import SecEgressBusyError
 
@@ -61,7 +57,6 @@ async def test_ac2_busy_lock_blocks_request_before_it_is_sent() -> None:
     assert calls == []
 
 
-# AC-1
 @pytest.mark.integration
 def test_ac1_second_process_is_refused_until_first_releases(postgres_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.http.egress_lock import SecEgressBusyError, SecEgressLock

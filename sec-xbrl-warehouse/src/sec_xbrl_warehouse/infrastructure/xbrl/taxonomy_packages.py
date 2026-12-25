@@ -1,22 +1,3 @@
-"""Pinned taxonomy package registry: status, verification, and download.
-
-`config/taxonomy_packages.yml` lists immutable taxonomy source files by
-filename, HTTPS source URL, and SHA-256. Files live under
-`XBRL_ARELLE_TAXONOMY_PACKAGES_DIR` and are verified before every use.
-
-Entry kinds:
-
-- `package` (default): an XBRL Taxonomy Package; Arelle reads its catalog.
-- `archive`: an official zip that isn't in Taxonomy Package format, or whose
-  catalog is too broad. `mappings` maps URI prefixes to directories inside the
-  zip, which stays byte-identical to the published file.
-- `file`: one published schema file; `mappings` lists the URLs it serves.
-
-Every mapping and `prefixes` entry covers both the http and https forms.
-`required_prefixes` lists the taxonomy family/years the corpus uses; each must
-be covered by an enabled entry, or status reports it `uncovered`.
-"""
-
 from __future__ import annotations
 
 import os
@@ -63,15 +44,12 @@ class TaxonomyPackage:
     url: str | None
     sha256: str
     enabled: bool
-    path: Path | None  # None when the filename escapes the packages directory
+    path: Path | None
     kind: PackageKind = "package"
-    # URI prefix (or exact URL for `file`) -> directory inside the archive.
     mappings: tuple[tuple[str, str], ...] = ()
-    # Scheme-less URI prefixes this entry serves, for the coverage check.
     prefixes: tuple[str, ...] = ()
 
     def remappings(self) -> dict[str, str]:
-        """URI prefix -> local target for `archive` and `file` entries (both schemes)."""
         if self.path is None or self.kind == "package":
             return {}
         result: dict[str, str] = {}
@@ -86,7 +64,6 @@ class TaxonomyPackage:
 
 
 def uri_scheme_variants(uri: str) -> tuple[str, str]:
-    """The http and https forms of an `http(s)://` URI."""
     rest = uri.split("://", 1)[1] if "://" in uri else uri
     return (f"http://{rest}", f"https://{rest}")
 
@@ -102,12 +79,7 @@ class PackageDownloader(Protocol):
 
 
 class _RegistryLoader(yaml.SafeLoader):
-    """YAML loader that keeps registry scalars as written.
-
-    YAML 1.1 reads `off`/`no` as booleans and digit-only checksums as integers
-    (dropping leading zeros). Only `true`/`false` become booleans here; every
-    other plain scalar stays a string.
-    """
+    pass
 
 
 _RegistryLoader.yaml_implicit_resolvers = {
@@ -132,7 +104,6 @@ def _load_registry(settings: Settings) -> dict[str, Any]:
 
 
 def registered_packages(settings: Settings) -> list[TaxonomyPackage]:
-    """Parse the registry; filenames that escape the packages directory get no path."""
     registry = _load_registry(settings)
     root = settings.arelle_taxonomy_packages_dir.resolve()
     packages: list[TaxonomyPackage] = []
@@ -184,11 +155,6 @@ def registered_packages(settings: Settings) -> list[TaxonomyPackage]:
 
 
 def required_prefixes(settings: Settings) -> tuple[str, ...]:
-    """Scheme-less taxonomy URI prefixes the corpus needs a pinned source for.
-
-    The US list (`required_prefixes`) plus `source_required_prefixes[<code>]` for
-    each source in `XBRL_ENABLED_SOURCES`; disabled sources add nothing.
-    """
     registry = _load_registry(settings)
     items = [str(item) for item in registry.get("required_prefixes") or ()]
     per_source = registry.get("source_required_prefixes") or {}
@@ -203,7 +169,6 @@ def required_prefixes(settings: Settings) -> tuple[str, ...]:
 
 
 def coverage_gaps(settings: Settings, packages: list[TaxonomyPackage]) -> list[str]:
-    """Required prefixes that no enabled entry declares."""
     covered = {prefix for package in packages if package.enabled for prefix in package.prefixes}
     return [
         prefix
@@ -213,8 +178,6 @@ def coverage_gaps(settings: Settings, packages: list[TaxonomyPackage]) -> list[s
 
 
 def check_package(package: TaxonomyPackage) -> TaxonomyPackageStatus:
-    """Verify one registered package on disk without network access."""
-
     def status(state: PackageState, detail: str = "") -> TaxonomyPackageStatus:
         return TaxonomyPackageStatus(package.package_id, package.filename, state, detail)
 
@@ -235,7 +198,6 @@ def check_package(package: TaxonomyPackage) -> TaxonomyPackageStatus:
 
 
 def _missing_archive_directories(path: Path, mappings: tuple[tuple[str, str], ...]) -> list[str]:
-    """Mapped directories (`""` is the zip root) that contain no files in the archive."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = [name for name in archive.namelist() if not name.endswith("/")]
@@ -247,12 +209,6 @@ def _missing_archive_directories(path: Path, mappings: tuple[tuple[str, str], ..
 
 
 def package_status(settings: Settings) -> list[TaxonomyPackageStatus]:
-    """Report every registered package, then every required prefix with no enabled source.
-
-    Package states are ok, missing, checksum_mismatch, disabled, unsafe_path, and
-    mapping_missing (an archive mapping points at a directory with no files);
-    coverage gaps are reported as `uncovered` rows named by the prefix.
-    """
     packages = registered_packages(settings)
     return [check_package(package) for package in packages] + _coverage_statuses(settings, packages)
 
@@ -267,7 +223,6 @@ def _coverage_statuses(
 
 
 def validate_package_url(url: str | None, settings: Settings) -> str:
-    """Packages download only over HTTPS from an allowed taxonomy host, without credentials."""
     if not url:
         raise ConfigurationError("Taxonomy package has no download URL")
     try:
@@ -289,13 +244,6 @@ def validate_package_url(url: str | None, settings: Settings) -> str:
 async def sync_taxonomy_packages(
     settings: Settings, http: PackageDownloader
 ) -> list[TaxonomyPackageStatus]:
-    """Download each enabled package that is missing or corrupt, verify it, and install it.
-
-    Every URL is checked before the first request. A package is downloaded to a
-    temporary file in the packages directory, verified against its pinned
-    SHA-256, and only then renamed to its final name, so a failed or partial
-    download never leaves a file under that name.
-    """
     packages = registered_packages(settings)
     pending: list[TaxonomyPackage] = []
     for package in packages:

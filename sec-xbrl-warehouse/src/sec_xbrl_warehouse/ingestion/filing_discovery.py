@@ -16,8 +16,6 @@ from sec_xbrl_warehouse.infrastructure.storage.hashing import sha256_bytes, stab
 
 
 class SecSubmissionsDiscovery:
-    """Discover issuer filings from `data.sec.gov/submissions` JSON."""
-
     def __init__(self, http: SecHttpClient, data_api_base: str = "https://data.sec.gov") -> None:
         self.http = http
         self.data_api_base = data_api_base.rstrip("/")
@@ -31,7 +29,6 @@ class SecSubmissionsDiscovery:
         filed_to: date | None = None,
         include_older_files: bool = True,
     ) -> tuple[FilingRef, ...]:
-        """Named company-discovery entry point used by the handoff."""
         return await self.discover(
             cik,
             forms=forms,
@@ -49,7 +46,6 @@ class SecSubmissionsDiscovery:
         filed_to: date | None = None,
         include_older_files: bool = True,
     ) -> tuple[FilingRef, ...]:
-        """Fetch and filter current and date-relevant archived submissions for one CIK."""
         _, filings = await self.discover_with_company(
             cik,
             forms=forms,
@@ -68,7 +64,6 @@ class SecSubmissionsDiscovery:
         filed_to: date | None = None,
         include_older_files: bool = True,
     ) -> tuple[Company, tuple[FilingRef, ...]]:
-        """`discover`, plus the company parsed from the same submissions document."""
         url = f"{self.data_api_base}/submissions/CIK{cik:010d}.json"
         payload = await self.http.get_json(url)
         company = parse_company(payload, fetched_at=datetime.now(UTC))
@@ -85,8 +80,6 @@ class SecSubmissionsDiscovery:
         )
         if include_older_files:
             for descriptor in payload.get("filings", {}).get("files", []):
-                # Use the descriptor's date range to skip archived files outside
-                # the requested range before any network access.
                 descriptor_from = _optional_date(descriptor.get("filingFrom"))
                 descriptor_to = _optional_date(descriptor.get("filingTo"))
                 if (
@@ -122,11 +115,6 @@ class SecSubmissionsDiscovery:
 
 
 def parse_company(payload: dict[str, Any], *, fetched_at: datetime | None = None) -> Company:
-    """Map a submissions JSON document to `Company`.
-
-    Missing or malformed optional fields become `None` or empty tuples. Contact
-    data (EIN, phone, addresses) is not kept.
-    """
     cik = int(str(payload.get("cik") or "").strip())
     return Company(
         cik=cik,
@@ -162,15 +150,6 @@ async def enrich_companies(
     max_age_days: int | None = None,
     now: datetime | None = None,
 ) -> int:
-    """Fetch submissions for new (and, optionally, stale) CIKs and store them.
-
-    The input is deduplicated. CIKs without a company row are always fetched.
-    With `max_age_days`, stored companies fetched more than that many days before
-    now (UTC) are fetched again; staleness is wall-clock, so historical backfills
-    refresh too. `as_of` is the discovery date that triggered enrichment. Each
-    discovery run costs at most one rate-limited request per such CIK. Returns the
-    number of companies stored.
-    """
     wanted = sorted({int(cik) for cik in ciks})
     if not wanted:
         return 0
@@ -194,12 +173,6 @@ def _optional_text(value: Any) -> str | None:
 
 
 def _tickers_and_exchanges(tickers: Any, exchanges: Any) -> dict[str, tuple[str, ...]]:
-    """Keep SEC's parallel `tickers`/`exchanges` lists aligned.
-
-    When both lists have the same length, positions with a blank ticker are dropped
-    from both and a missing exchange becomes "". Otherwise each list is cleaned
-    on its own.
-    """
     if isinstance(tickers, list) and isinstance(exchanges, list) and len(tickers) == len(exchanges):
         pairs = [
             (str(ticker).strip(), str(exchange).strip() if exchange is not None else "")
@@ -224,7 +197,7 @@ def _fiscal_year_end(value: Any) -> str | None:
     if text is None or len(text) != 4 or not text.isdigit():
         return None
     try:
-        date(2000, int(text[:2]), int(text[2:]))  # leap year, so 0229 is valid
+        date(2000, int(text[:2]), int(text[2:]))
     except ValueError:
         return None
     return text
@@ -241,8 +214,6 @@ def _timestamp_date(value: Any) -> date | None:
 
 
 class SecDailyIndexDiscovery:
-    """Discover all newly accepted filings from EDGAR daily indexes."""
-
     def __init__(
         self,
         http: SecHttpClient,
@@ -256,10 +227,8 @@ class SecDailyIndexDiscovery:
         self.object_store = object_store
 
     async def discover_date(self, filed_date: date, forms: Sequence[str]) -> tuple[FilingRef, ...]:
-        """Discover one date from a checksum-retained EDGAR daily index."""
         year = filed_date.year
         quarter = (filed_date.month - 1) // 3 + 1
-        # SEC publishes quarterly directories; the master file lives under QTR{quarter}.
         url = f"{self.index_base}/{year}/QTR{quarter}/master.{filed_date.strftime('%Y%m%d')}.idx"
         text = await self.http.get_text(url)
         if self.object_store is not None:
@@ -279,7 +248,6 @@ class SecDailyIndexDiscovery:
         filed_to: date,
         forms: Sequence[str],
     ) -> tuple[FilingRef, ...]:
-        """Discover every calendar date in an inclusive range."""
         results: list[FilingRef] = []
         current = filed_from
         while current <= filed_to:
@@ -287,7 +255,6 @@ class SecDailyIndexDiscovery:
                 results.extend(await self.discover_date(current, forms))
             except SecAccessError as exc:
                 if "404" in str(exc) or "not found" in str(exc).lower():
-                    # SEC has no index for some non-business dates; not fatal.
                     pass
                 else:
                     raise
@@ -296,12 +263,6 @@ class SecDailyIndexDiscovery:
 
     @staticmethod
     def _parse_master(text: str, *, filed_date: date, forms: set[str]) -> tuple[FilingRef, ...]:
-        """Parse a `master.YYYYMMDD.idx` payload.
-
-        Records are ``CIK|Company Name|Form Type|Date Filed|File Name``. Company
-        names may contain the pipe separator in theory, so split from the right:
-        the last four pipe-separated fields are deterministic.
-        """
         from sec_xbrl_warehouse.infrastructure.http.sec_client import (
             build_archive_directory_url,
         )
@@ -347,12 +308,10 @@ class SecDailyIndexDiscovery:
         return tuple(filings)
 
     async def discover(self, filed_date: date, forms: Sequence[str]) -> tuple[FilingRef, ...]:
-        """Compatibility alias for `discover_date`."""
         return await self.discover_date(filed_date, forms)
 
 
 def _accession_from_filename(file_name: str) -> str | None:
-    """Extract the dashed accession from an EDGAR file path like ``edgar/data/1000275/0000950103-24-017793.txt``."""
     import re
 
     match = re.search(r"(\d{10}-\d{2}-\d{6})", file_name)
@@ -369,13 +328,6 @@ def _accession_from_filename(file_name: str) -> str | None:
 def merge_discovery_results(
     *groups: Sequence[FilingRef],
 ) -> tuple[FilingRef, ...]:
-    """Merge sources by accession and reject conflicting immutable metadata.
-
-    Conflicting CIK/form/filed-date on the same accession is an integrity error:
-    the accession is the SEC's logical filing identity, so a disagreement means
-    one source mis-parsed the record or the accession was reused (never legal for
-    EDGAR). The first source that supplies a value wins for non-immutable fields.
-    """
     merged: dict[str, FilingRef] = {}
     for group in groups:
         for filing in group:

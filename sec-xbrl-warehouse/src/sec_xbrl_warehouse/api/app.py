@@ -88,7 +88,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         path = request.scope["path"]
-        # The UI is static HTML with no data; its /v1 calls carry the key.
         if path in {"/", "/health/live", "/ui"} or path.startswith("/ui/"):
             return await call_next(request)
         if (

@@ -1,5 +1,3 @@
-"""Independent verification tests for 11-metric-series-point-in-time."""
-
 from __future__ import annotations
 
 import asyncio
@@ -36,7 +34,6 @@ def _points(observations, **kwargs):
     return build_series(observations, **kwargs)
 
 
-# AC-1: without the nine-month value, Q4 is not fabricated and no TTM is produced.
 def test_ac1_missing_input_means_no_derived_point() -> None:
     observations = [
         _obs("revenue", "2025-07-01", "2025-09-30", 100, "q1", "2025-10-20T00:00:00", 2026, "Q1", "2025-09-30"),
@@ -46,7 +43,6 @@ def test_ac1_missing_input_means_no_derived_point() -> None:
     assert {(p.period_type, p.fiscal_quarter) for p in points} == {("quarter", 1), ("annual", None)}
 
 
-# AC-1: 52/53-week calendars (91-day quarters, 371-day years) are recognised.
 def test_ac1_fifty_three_week_year() -> None:
     observations = [
         _obs("revenue", "2022-09-25", "2022-12-31", 1172, "q1", "2023-02-03T00:00:00", 2023, "Q1", "2022-12-31"),
@@ -56,7 +52,6 @@ def test_ac1_fifty_three_week_year() -> None:
     assert kinds == ["annual", "quarter"]
 
 
-# AC-1: instants become instant points; TTM is never computed for them.
 def test_ac1_instant_metrics_are_points_without_ttm() -> None:
     observations = [
         _obs("total_assets", None, None, 500, "q1", "2025-10-20T00:00:00", 2026, "Q1", "2025-09-30", instant="2025-09-30"),
@@ -67,7 +62,6 @@ def test_ac1_instant_metrics_are_points_without_ttm() -> None:
     assert sorted((p.period_end, p.fiscal_quarter) for p in points) == [(date(2025, 9, 30), 1), (date(2025, 12, 31), 2)]
 
 
-# AC-4: when two concepts map to one metric for the same period, the higher-priority concept wins.
 def test_ac4_concept_priority_decides_and_is_recorded() -> None:
     observations = [
         _obs("revenue", "2025-07-01", "2025-09-30", 105, "q1", "2025-10-20T00:00:00", 2026, "Q1", "2025-09-30",
@@ -80,7 +74,6 @@ def test_ac4_concept_priority_decides_and_is_recorded() -> None:
     assert point.concept_qname == "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
 
 
-# AC-5: dimensional observations never enter the consolidated series.
 def test_ac5_dimensional_observations_are_excluded() -> None:
     observations = [
         _obs("revenue", "2025-07-01", "2025-09-30", 100, "q1", "2025-10-20T00:00:00", 2026, "Q1", "2025-09-30"),
@@ -90,7 +83,6 @@ def test_ac5_dimensional_observations_are_excluded() -> None:
     assert [p.value for p in _points(observations)] == [D(100)]
 
 
-# AC-6: formula metrics are derived per period only when every operand exists.
 def test_ac6_free_cash_flow_requires_both_operands() -> None:
     observations = [
         _obs("operating_cash_flow", "2025-07-01", "2025-09-30", 420, "q1", "2025-10-20T00:00:00", 2026, "Q1", "2025-09-30"),
@@ -101,7 +93,6 @@ def test_ac6_free_cash_flow_requires_both_operands() -> None:
     assert fcf == [(1, D(330), "formula")]
 
 
-# AC-2: as-of cutoffs apply to derived points too, and availability is the latest input time.
 def test_ac2_derived_points_respect_cutoff_and_availability() -> None:
     observations = [
         _obs("operating_cash_flow", "2024-09-29", "2025-06-28", 3137, "q3", "2025-08-01T06:00:00", 2025, "Q3", "2025-06-28"),
@@ -114,7 +105,6 @@ def test_ac2_derived_points_respect_cutoff_and_availability() -> None:
     assert set(after[0].source_accessions) == {"q3", "fy"}
 
 
-# AC-3: canonical facts carry the filing acceptance time too.
 def test_ac3_canonical_facts_carry_acceptance_time() -> None:
     from sec_xbrl_warehouse.domain.canonical import CanonicalMetric, ConceptMapping
     from sec_xbrl_warehouse.domain.enums import FactValueKind, PeriodKind
@@ -154,7 +144,6 @@ def test_ac3_canonical_facts_carry_acceptance_time() -> None:
     assert canonical.accepted_at == accepted
 
 
-# AC-7: series are rebuilt into ClickHouse and served by the query service with as-of support.
 @pytest.mark.integration
 def test_ac7_series_rebuild_and_query(clickhouse_settings) -> None:
     from sec_xbrl_warehouse.domain.canonical import CanonicalFact

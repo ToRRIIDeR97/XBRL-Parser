@@ -1,11 +1,3 @@
-"""Model Context Protocol server exposing the read API as tools (stdio transport).
-
-The server is an HTTP client of the FastAPI query API, never of the databases, so an
-agent sees exactly what the `xbrl_api` reader sees, under the same key, query budget,
-and limits. Configure it with `XBRL_MCP_API_URL` (default http://127.0.0.1:8080) and,
-when the API requires one, `XBRL_API_KEY`.
-"""
-
 from __future__ import annotations
 
 import json
@@ -192,7 +184,7 @@ TOOLS: list[dict[str, Any]] = [
 
 
 class ToolError(Exception):
-    """A tool call that failed in a way the agent should see and can correct."""
+    pass
 
 
 class WarehouseTools:
@@ -312,7 +304,6 @@ def _cik(args: Params) -> int:
 
 def _accession(args: Params) -> str:
     accession = str(_required(args, "accession"))
-    # The API validates the full pattern; this only keeps the value one path segment.
     if "/" in accession or "?" in accession or "#" in accession or ".." in accession:
         raise ToolError("Invalid accession")
     return accession
@@ -329,7 +320,6 @@ def _tool_result(payload: Any, *, error: bool = False) -> dict[str, Any]:
 
 
 def handle(tools: WarehouseTools, message: dict[str, Any]) -> dict[str, Any] | None:
-    """Answer one JSON-RPC message; notifications (no id) get no response."""
     method = message.get("method")
     if "id" not in message:
         return None

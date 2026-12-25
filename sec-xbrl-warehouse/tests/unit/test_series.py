@@ -170,13 +170,11 @@ def test_catalogue_marks_shares_and_eps_non_additive() -> None:
     flagged = non_additive_from_metrics(mapper.metrics)
     assert flagged == DEFAULT_NON_ADDITIVE
     assert "dividends_per_share" not in flagged
-    # An explicit empty set restores additive treatment (callers own the catalogue).
     points = build_series(_apple_shares_and_eps(), non_additive=())
     assert any(p.metric == "diluted_shares" and p.derivation == "ttm_sum" for p in points)
 
 
 def _discrete_year(**units):
-    """Apple-like FY2025: three reported 3-month quarters and the fiscal year."""
     unit = units.get("q2_unit", "USD")
     return [
         _obs("revenue", "2024-09-29", "2024-12-28", 124300, "q1", "2025-01-31T00:00:00"),

@@ -91,12 +91,6 @@ def current_checkpoint_lease() -> JobRecord | None:
 
 
 class PostgresControlRepository:
-    """PostgreSQL implementation of artifact, filing, job, and issue state.
-
-    Transactions stay deliberately narrow. Job claims use SKIP LOCKED and every
-    completion, failure, checkpoint, and heartbeat is fenced by worker and attempt.
-    """
-
     def __init__(
         self,
         settings: Settings,
@@ -108,12 +102,10 @@ class PostgresControlRepository:
         self.engine = engine or create_async_engine(
             settings.postgres_dsn.get_secret_value(),
             pool_pre_ping=True,
-            # Concurrent jobs each heartbeat and checkpoint on their own connection.
             pool_size=max(5, settings.worker_concurrency + 2),
             max_overflow=10,
         )
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
-        # Reads stored package manifests for `get_filing_manifest`.
         self.object_store = object_store
 
     async def close(self) -> None:
@@ -194,17 +186,7 @@ class PostgresControlRepository:
         checksum_sha256: str | None = None,
         object_key: str | None = None,
     ) -> UUID:
-        """Return an existing identical artifact or create a new source revision.
-
-        Implementation contract:
-        1. If `source_url` plus a non-null checksum already exists, return it.
-        2. Otherwise lock rows for `(dataset, period)`, allocate max(revision)+1,
-           and insert the artifact atomically.
-        3. A republished SEC period with different bytes must never overwrite an
-           earlier revision.
-        """
         async with self.sessions.begin() as session:
-            # Row locks cannot protect the first revision of a previously unseen period.
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": f"artifact:{artifact.dataset.value}:{artifact.period}"},
@@ -312,7 +294,6 @@ class PostgresControlRepository:
         priority: int = 100,
         max_attempts: int = 5,
     ) -> UUID | None:
-        """Insert a pending job; return None if the idempotency key already exists."""
         statement = (
             pg_insert(IngestionJobRow)
             .values(
@@ -331,20 +312,10 @@ class PostgresControlRepository:
             return job_id
 
     async def enqueue_series_rebuild(self, cik: int, delay_seconds: float) -> UUID | None:
-        """Queue one company's series rebuild, coalescing requests per CIK.
-
-        The job (`series:<cik>`) runs `delay_seconds` after the first request, so a
-        backfill of many filings of one company rebuilds once, not once per filing.
-        A pending or retrying job absorbs the request. A completed or dead job is
-        reset to pending. While a rebuild runs, it may already have read the
-        company's facts, so one follow-up job per running attempt is queued.
-        """
         key = f"series:{cik}"
         payload = {"cik": cik}
         available = func.now() + timedelta(seconds=delay_seconds)
         async with self.sessions.begin() as session:
-            # Each running job hands requests to its own follow-up key, so the chain
-            # is at most as long as the number of rebuilds of this company running.
             while True:
                 row = await session.scalar(
                     select(IngestionJobRow)
@@ -367,7 +338,7 @@ class PostgresControlRepository:
                         .on_conflict_do_nothing(index_elements=[IngestionJobRow.idempotency_key])
                         .returning(IngestionJobRow.id)
                     )
-                    if job_id is None:  # a concurrent request inserted it first
+                    if job_id is None:
                         job_id = await session.scalar(
                             select(IngestionJobRow.id).where(IngestionJobRow.idempotency_key == key)
                         )
@@ -388,7 +359,6 @@ class PostgresControlRepository:
     async def published_filing_revisions(
         self, accessions: Sequence[str] | None = None
     ) -> list[tuple[str, int]]:
-        """`(accession, latest_extraction_revision)` for filings with a published extraction."""
         statement = (
             select(FilingRow.accession, FilingRow.latest_extraction_revision)
             .where(FilingRow.latest_extraction_revision > 0)
@@ -400,13 +370,6 @@ class PostgresControlRepository:
             return [(str(row[0]), int(row[1])) for row in (await session.execute(statement)).all()]
 
     async def upsert_company(self, company: Company) -> None:
-        """Insert or update a company; tickers it lists are removed from other companies.
-
-        `tickers` and `exchanges` are parallel lists (SEC submissions order). A
-        ticker belongs to at most one company at a time, so the newest upsert that
-        lists it wins, and the previous holder loses the ticker together with the
-        exchange at the same position. Both changes commit in one transaction.
-        """
         pairs = _ticker_pairs(company.tickers, company.exchanges)
         tickers = [ticker for ticker, _ in pairs]
         values = {
@@ -427,7 +390,6 @@ class PostgresControlRepository:
             "fetched_at": company.fetched_at,
         }
         async with self.sessions.begin() as session:
-            # Serialize ticker moves so concurrent upserts can't both keep a ticker.
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended('companies:tickers', 0))")
             )
@@ -467,7 +429,6 @@ class PostgresControlRepository:
             )
 
     async def stale_company_ciks(self, ciks: Sequence[int], fetched_before: datetime) -> set[int]:
-        """Stored CIKs whose submissions were fetched before `fetched_before` (or never)."""
         if not ciks:
             return set()
         async with self.sessions() as session:
@@ -485,7 +446,6 @@ class PostgresControlRepository:
             return _company_from_row(row) if row is not None else None
 
     async def find_company_by_ticker(self, ticker: str) -> Company | None:
-        """Case-insensitive ticker lookup; None when no company lists it."""
         normalized = ticker.strip().upper()
         if not normalized:
             return None
@@ -505,9 +465,6 @@ class PostgresControlRepository:
             return {int(cik) for cik in rows}
 
     async def extraction_checkpoint(self, accession: str, revision: int) -> dict[str, Any] | None:
-        """The saved extraction (`object_key`, `sha256`) of a completed filing ingestion."""
-        # Legacy `ingest_filing` payloads carry the filing; `parse_filing` payloads
-        # carry the accession.
         statement = (
             select(JobCheckpointRow.payload)
             .join(IngestionJobRow, IngestionJobRow.id == JobCheckpointRow.job_id)
@@ -531,7 +488,6 @@ class PostgresControlRepository:
         return dict(payload) if payload else None
 
     async def completed_filing_sources(self) -> list[dict[str, Any]]:
-        """Package, extraction and completion proofs from successful filing jobs."""
         package, extracted, complete = (aliased(JobCheckpointRow) for _ in range(3))
         statement = select(
             package.payload.label("package"),
@@ -559,7 +515,6 @@ class PostgresControlRepository:
             return [dict(row) for row in (await session.execute(statement)).mappings()]
 
     async def company_extraction_checkpoints(self, cik: int) -> list[dict[str, Any]]:
-        """Latest completed saved extraction pointer per accession for one entity key."""
         extracted, complete = (aliased(JobCheckpointRow) for _ in range(2))
         statement = (
             select(
@@ -612,7 +567,6 @@ class PostgresControlRepository:
         return [latest[key] for key in sorted(latest)]
 
     async def source_package_in_use(self, accession: str, exclude_job: UUID | None = None) -> bool:
-        """Do not retire a package needed by another queued or active filing job."""
         statement = (
             select(IngestionJobRow.id)
             .where(
@@ -639,7 +593,6 @@ class PostgresControlRepository:
             return (await session.scalar(statement)) is not None
 
     async def legacy_extraction_pointers(self) -> list[dict[str, str]]:
-        """Distinct saved-extraction pointers of completed jobs that are plain `.json`."""
         statement = (
             select(JobCheckpointRow.payload)
             .join(IngestionJobRow, IngestionJobRow.id == JobCheckpointRow.job_id)
@@ -659,7 +612,6 @@ class PostgresControlRepository:
     async def repoint_extraction_checkpoints(
         self, old_key: str, new_key: str, new_sha256: str
     ) -> int:
-        """Point every saved-extraction checkpoint at `old_key` to a replacement object."""
         async with self.sessions.begin() as session:
             result = await session.execute(
                 update(JobCheckpointRow)
@@ -681,18 +633,6 @@ class PostgresControlRepository:
         lock_timeout_seconds: int,
         job_types: Sequence[JobType] | None = None,
     ) -> JobRecord | None:
-        """Atomically claim one ready or stale job using `SKIP LOCKED`.
-
-        When `job_types` is given, jobs of other types are neither claimed nor
-        dead-lettered, so a scoped worker leaves held work untouched.
-
-        Acceptance tests must run two concurrent transactions and prove that the
-        same UUID cannot be returned twice. Stale `running` jobs are reclaimable
-        after `lock_timeout_seconds`.
-        """
-        # Compare freshness against database time: `available_at` is populated by
-        # PostgreSQL's clock, so a host-computed "now" can disagree after a
-        # container restart or in high-latency deployments.
         stale_before = func.now() - timedelta(seconds=lock_timeout_seconds)
         type_filter = (
             IngestionJobRow.job_type.in_([job_type.value for job_type in job_types])
@@ -700,9 +640,6 @@ class PostgresControlRepository:
             else true()
         )
         async with self.sessions.begin() as session:
-            # A selected job whose attempts are exhausted (its lease expired on the
-            # last attempt) is dead-lettered with a reason, and the search goes on,
-            # so one crashed job doesn't idle the worker for a poll interval.
             for _ in range(_CLAIM_SCAN_LIMIT):
                 row = await session.scalar(
                     select(IngestionJobRow)
@@ -746,9 +683,6 @@ class PostgresControlRepository:
             lock_now = datetime.now(UTC)
             row.state = JobState.RUNNING.value
             row.attempts += 1
-            # Store database time in the row (flushed at commit); the returned
-            # record is built from real datetimes so SQL expressions never
-            # escape this method.
             row.locked_at = func.now()
             row.heartbeat_at = func.now()
             row.locked_by = worker_id
@@ -773,7 +707,6 @@ class PostgresControlRepository:
         job_type: str | None = None,
         limit: int = 100,
     ) -> list[JobRecord]:
-        """Jobs filtered by state and type, oldest first."""
         if not 1 <= limit <= 10_000:
             raise ValueError("Job list limit must be between 1 and 10000")
         statement = select(IngestionJobRow)
@@ -789,10 +722,6 @@ class PostgresControlRepository:
         return [_job_record(row) for row in rows]
 
     async def retry_job(self, job_id: UUID) -> JobRecord:
-        """Revive a dead job: state `retry`, attempts reset, claimable now.
-
-        The previous error stays in `last_error`. Only dead jobs can be retried.
-        """
         async with self.sessions.begin() as session:
             row = await session.scalar(
                 select(IngestionJobRow).where(IngestionJobRow.id == job_id).with_for_update()
@@ -817,7 +746,6 @@ class PostgresControlRepository:
             return _job_record(row)
 
     async def queue_snapshot(self) -> QueueSnapshot:
-        """Counts by `(job_type, state)` and the oldest ready job's age, in database time."""
         async with self.sessions() as session:
             rows = (
                 await session.execute(
@@ -908,14 +836,6 @@ class PostgresControlRepository:
         defer_seconds: float | None = None,
         max_defer_seconds: float | None = None,
     ) -> JobState:
-        """Record a failure: retry with backoff, or dead when out of attempts/permanent.
-
-        `defer_seconds` marks a deferral, not a failure (for example the SEC egress
-        lock is busy): the job returns to `retry` after that delay and the attempt
-        isn't counted. Deferral is capped: once the job has been deferred for
-        `max_defer_seconds` since its first deferral (database time), it goes
-        `dead` with that reason. Returns the job's new state.
-        """
         async with self.sessions.begin() as session:
             row = await session.scalar(
                 select(IngestionJobRow).where(IngestionJobRow.id == job_id).with_for_update()
@@ -956,8 +876,6 @@ class PostgresControlRepository:
             row.deferred_since = None
             can_retry = retryable and row.attempts < row.max_attempts
             row.state = JobState.RETRY.value if can_retry else JobState.DEAD.value
-            # Database time plus jittered exponential backoff, capped at one hour,
-            # so a skewed worker clock can't push retries out (or pull them in).
             available_at: Any = func.now() + timedelta(seconds=retry_delay_seconds(row.attempts))
             if retry_at is not None:
                 available_at = func.greatest(available_at, retry_at)
@@ -972,13 +890,6 @@ class PostgresControlRepository:
             return JobState(row.state)
 
     async def resolve_entity_key(self, scheme: str, identifier: str) -> int:
-        """Return the entity key of an issuer identifier, allocating one on first use.
-
-        An SEC CIK (`SEC_CIK_SCHEME`) is its own key and is never stored. Any other
-        `(scheme, identifier)` gets a key from `entity_key_seq` (at or above
-        `ENTITY_KEY_BASE`) that never changes. Concurrent first calls agree: the
-        unique constraint keeps one row and the losers read it back.
-        """
         if not scheme or not scheme.strip() or not identifier or not identifier.strip():
             raise ValueError("Entity key scheme and identifier must not be empty")
         if scheme == SEC_CIK_SCHEME:
@@ -999,7 +910,6 @@ class PostgresControlRepository:
                     .returning(EntityKeyRow.entity_key)
                 )
         if key is None:
-            # Another transaction inserted it first; it has committed by now.
             async with self.sessions() as session:
                 key = await session.scalar(lookup)
         if key is None:
@@ -1072,11 +982,6 @@ class PostgresControlRepository:
             )
 
     async def get_filing_manifest(self, accession: str) -> FilingPackageManifest | None:
-        """Load the filing's stored manifest (checksum-verified) from object storage.
-
-        None when the filing has no manifest pointer (never fetched, or fetched
-        before migration 0006). Parse jobs treat that as a missing package.
-        """
         async with self.sessions() as session:
             row = (
                 await session.execute(
@@ -1114,15 +1019,10 @@ class PostgresControlRepository:
         )
 
 
-# Filing-level fields derived from the filing's own dei facts. Discovery usually
-# lacks them, so the discovery upsert at the start of a re-ingestion must not
-# erase values an earlier extraction stored. The post-extraction upsert writes
-# them as derived, including NULL for conflicting or invalid dei values.
 _DERIVED_FILING_FIELDS = ("report_date", "fiscal_year", "fiscal_period")
 
 
 def filing_upsert_statement(values: dict[str, Any], *, keep_derived: bool = False) -> Any:
-    """Insert or update a filing row; `keep_derived` keeps stored fiscal fields over NULLs."""
     statement = pg_insert(FilingRow).values(**values)
     updates: dict[str, Any] = {key: value for key, value in values.items() if key != "accession"}
     if keep_derived:
@@ -1154,7 +1054,6 @@ MAX_RETRY_DELAY_SECONDS = 3600.0
 
 
 def retry_delay_seconds(attempts: int) -> float:
-    """Exponential backoff (2, 4, 8, ... seconds) with 50-100% jitter, at most one hour."""
     base = min(MAX_RETRY_DELAY_SECONDS, 2.0 ** max(attempts, 1))
     return base * (0.5 + random.random() * 0.5)
 
@@ -1183,7 +1082,6 @@ def _aligned(company: Company) -> bool:
 
 
 def _ticker_pairs(tickers: Sequence[str], exchanges: Sequence[str]) -> list[tuple[str, str]]:
-    """Upper-cased, de-duplicated tickers with the exchange at the same position."""
     aligned = len(exchanges) == len(tickers)
     pairs: dict[str, str] = {}
     for index, ticker in enumerate(tickers):

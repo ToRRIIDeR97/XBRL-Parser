@@ -1,19 +1,3 @@
-"""The operator file inbox: filings the operator obtained and placed on local disk.
-
-Some regulators publish XBRL without an API whose terms allow automated access
-(India's NSE/BSE results and MCA21 company filings, Singapore's ACRA financial
-statements). The operator obtains those files
-under the source's terms and puts them in `<inbox_dir>/<code>/` with an `index.csv`;
-an inbox adapter turns each index row into a `FilingRef` keyed `<code>-<native_id>`
-and stores the file as the filing's package. Inbox sources send no network request:
-they have no HTTP client, no host policy, and no egress lock.
-
-Everything in the inbox is untrusted input. A row's `file` must resolve, after
-symlinks, inside `<inbox_dir>/<code>/`; the bytes are copied (bounded by
-`filing_max_bytes`) before they are checked and stored, and the inbox is never
-modified.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -53,8 +37,6 @@ logger = get_logger(__name__)
 
 
 class MissingColumnsError(ValueError):
-    """`index.csv` lacks required columns; `columns` names every one."""
-
     def __init__(self, code: str, columns: Sequence[str]) -> None:
         self.columns = tuple(columns)
         noun = "column" if len(self.columns) == 1 else "columns"
@@ -64,7 +46,7 @@ class MissingColumnsError(ValueError):
 
 
 class InboxFileMissing(ArtifactIntegrityError):
-    """The inbox file (or a folder on its path) does not exist."""
+    pass
 
 
 INDEX_FILE = "index.csv"
@@ -78,7 +60,6 @@ REQUIRED_COLUMNS = (
     "file",
 )
 OPTIONAL_COLUMNS = ("entity_scheme", "fiscal_period", "sha256", "source_url")
-# Suffixes of a single-file package; a `.zip` is a package of members.
 INSTANCE_SUFFIXES = (".xbrl", ".xml", ".xhtml", ".html")
 
 _XBRL_ROOT = "{http://www.xbrl.org/2003/instance}xbrl"
@@ -92,13 +73,6 @@ _MAX_TEXT = 512
 
 @dataclass(frozen=True)
 class InboxProfile:
-    """One inbox source: its code, entity identifier scheme, and defaults.
-
-    `entity_pattern` is a regular expression every `entity_id` must match;
-    `taxonomy_prefixes` must equal `source_required_prefixes.<code>` in
-    `config/taxonomy_packages.yml`.
-    """
-
     code: str
     entity_scheme: str
     entity_pattern: str
@@ -106,10 +80,6 @@ class InboxProfile:
     taxonomy_prefixes: tuple[str, ...] = ()
 
 
-# NSE (and BSE) financial results, keyed by the issuer's ISIN. The taxonomy prefixes
-# are unverified (no filing was read); confirm them with the canary's schema
-# references. No pinned package covers them, so with `nse` enabled `taxonomy status`
-# reports them `uncovered` (fail closed).
 NSE_PROFILE = InboxProfile(
     code="nse",
     entity_scheme="urn:isin",
@@ -117,8 +87,6 @@ NSE_PROFILE = InboxProfile(
     default_fiscal_period="FY",
     taxonomy_prefixes=("www.bseindia.com/xbrl/", "www.nseindia.com/xbrl/"),
 )
-# MCA21 (AOC-4 XBRL) financial statements, keyed by the Corporate Identification
-# Number. The taxonomy prefix is unverified, as for NSE.
 MCA_PROFILE = InboxProfile(
     code="mca",
     entity_scheme="https://www.mca.gov.in/cin",
@@ -126,12 +94,6 @@ MCA_PROFILE = InboxProfile(
     default_fiscal_period="FY",
     taxonomy_prefixes=("www.mca.gov.in/XBRL/",),
 )
-# ACRA (Singapore) XBRL financial statements, keyed by the Unique Entity Number:
-# `nnnnnnnnX` (business), `yyyynnnnnX` (local company), or `TyyPQnnnnX` (other
-# entities: `T`/`S`/`R` year prefix, two-letter entity type). Upper case only. There
-# is no public ACRA retrieval API: files come from the company's officers (BizFile+,
-# which the warehouse never automates) or a licensed vendor. The taxonomy prefix is
-# unverified, as for NSE.
 ACRA_PROFILE = InboxProfile(
     code="acra",
     entity_scheme="https://www.acra.gov.sg/uen",
@@ -146,8 +108,6 @@ INBOX_PROFILES: dict[str, InboxProfile] = {
 
 @dataclass(frozen=True)
 class InboxRow:
-    """One index row after validation (`problems` empty when the row is usable)."""
-
     line: int
     native_id: str
     entity_id: str
@@ -170,26 +130,16 @@ class InboxRow:
 @dataclass(frozen=True)
 class InboxIndex:
     rows: tuple[InboxRow, ...]
-    # Header columns the index doesn't know (ignored; a misspelt `sha256` would
-    # otherwise silently skip the digest check).
     unknown_columns: tuple[str, ...] = ()
 
 
 def inbox_root(settings: Settings, code: str) -> Path:
-    """`<inbox_dir>/<code>` (unresolved)."""
     return settings.inbox_dir / code
 
 
 def read_index(
     settings: Settings, profile: InboxProfile, *, allow_duplicates: bool = False
 ) -> InboxIndex:
-    """Read and validate `<inbox_dir>/<code>/index.csv`.
-
-    No folder or no index gives no rows. A missing required column, or a repeated
-    `native_id` unless `allow_duplicates`, raises `ValueError` naming it; any other
-    problem is recorded on the row (`InboxRow.problems`). The index itself must lie
-    inside the folder.
-    """
     root = inbox_root(settings, profile.code)
     try:
         if not root.is_dir():
@@ -232,7 +182,7 @@ def read_index(
 
 def _cells(values: dict[str | None, Any]) -> Iterator[str]:
     for key, value in values.items():
-        if key is None:  # cells beyond the header
+        if key is None:
             yield from (str(item) for item in value or ())
         elif isinstance(value, str):
             yield value
@@ -317,12 +267,6 @@ def _is_web_url(value: str) -> bool:
 
 
 def contained_path(root: Path, file: str) -> Path:
-    """`root/file` with symlinks resolved; `ArtifactIntegrityError` unless it stays inside.
-
-    Refuses empty, absolute (POSIX or Windows), backslash and `..` paths, and any
-    path whose resolved location (after following every symlink) is outside the
-    resolved `root` or is `root` itself. The result need not exist.
-    """
     posix = PurePosixPath(file)
     if (
         not file
@@ -344,17 +288,6 @@ def contained_path(root: Path, file: str) -> Path:
 
 
 def open_contained(root: Path, file: str) -> int:
-    """A read-only descriptor for the regular file `file` inside `root`; never blocks.
-
-    `contained_path` resolves the path first (symlinks that stay inside are allowed).
-    The resolved path is then opened one component at a time from the resolved root's
-    descriptor with `O_NOFOLLOW` (`O_DIRECTORY` for folders), so a component swapped
-    for a symlink after the check is refused. The file is opened with `O_NONBLOCK`
-    and `fstat`ed at once: FIFOs, sockets, devices and directories raise
-    `ArtifactIntegrityError` without being read. A missing path raises
-    `InboxFileMissing`. Without `dir_fd` support (Windows) the resolved path is
-    opened directly.
-    """
     target = contained_path(root, file)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     nonblock = getattr(os, "O_NONBLOCK", 0)
@@ -391,10 +324,6 @@ def open_contained(root: Path, file: str) -> int:
 
 
 def file_problems(settings: Settings, profile: InboxProfile, row: InboxRow) -> list[str]:
-    """What stops `row`'s file from being fetched: containment, type, size, digest.
-
-    Never raises for a filesystem error: each becomes a problem.
-    """
     if not row.file:
         return []
     try:
@@ -419,12 +348,6 @@ def file_problems(settings: Settings, profile: InboxProfile, row: InboxRow) -> l
 
 
 class InboxSourceAdapter:
-    """Discovery, package building, and fiscal focus for one inbox profile.
-
-    `entity_keys` allocates entity keys (the control repository). There is no HTTP
-    client: discovery reads the index and fetch reads the file, both on local disk.
-    """
-
     def __init__(
         self,
         settings: Settings,
@@ -443,14 +366,7 @@ class InboxSourceAdapter:
     def root(self) -> Path:
         return inbox_root(self.settings, self.code)
 
-    # Discovery -------------------------------------------------------------------
-
     async def discover(self, request: DiscoveryRequest) -> DiscoveryResult:
-        """Index rows filed in `[filed_from, filed_to]` for `entity` and `forms`.
-
-        Rows with an invalid key, date, or field are skipped and logged; the file is
-        checked at fetch (or by `inbox check`).
-        """
         index = await asyncio.to_thread(read_index, self.settings, self.profile)
         if index.unknown_columns:
             logger.warning(
@@ -504,18 +420,7 @@ class InboxSourceAdapter:
             companies.setdefault(filing.cik, Company(cik=filing.cik, name=filing.company_name))
         return DiscoveryResult(filings=tuple(filings), companies=tuple(companies.values()))
 
-    # Package ---------------------------------------------------------------------
-
     async def download_package(self, filing: FilingRef) -> FilingPackageManifest:
-        """Build the filing's package from its inbox file and store it once.
-
-        The row is read again from the index, so the current file and digest apply.
-        A `.zip` keeps its members; a single instance file becomes a one-member
-        package. Either way the package needs exactly one instance and is stored at
-        `filing_package_key(filing, sha256)`; a package that fails the archive or
-        instance checks is kept under `quarantine/<code>/`. Containment, digest, size,
-        and type failures raise `ArtifactIntegrityError` and store nothing.
-        """
         if filing_source(filing.accession) != self.code:
             raise UnsupportedSourceError(
                 f"The {self.code} inbox can't fetch {filing.source} filing {filing.accession}"
@@ -530,7 +435,7 @@ class InboxSourceAdapter:
             raise ArtifactIntegrityError(f"{native_id} is not in {self.code}/{INDEX_FILE}")
         if row.sha256 and _SHA256.fullmatch(row.sha256) is None:
             raise ArtifactIntegrityError(f"{native_id}: sha256 is not 64 hexadecimal characters")
-        contained_path(self.root, row.file)  # refuse escapes before anything else
+        contained_path(self.root, row.file)
         name = _safe_package_name(PurePosixPath(row.file).name)
         suffix = PurePosixPath(name).suffix.lower()
         if suffix != ".zip" and suffix not in INSTANCE_SUFFIXES:
@@ -564,13 +469,9 @@ class InboxSourceAdapter:
                 entrypoint=_instance_picker(archive),
             )
 
-    # Fiscal focus ----------------------------------------------------------------
-
     def fiscal_focus(
         self, bundle: XbrlExtractionBundle
     ) -> tuple[XbrlExtractionBundle, Sequence[ValidationIssue]]:
-        """Keep the index's fiscal fields; fill the profile default period and the
-        report date's year when absent."""
         filing = bundle.filing
         update: dict[str, Any] = {}
         if filing.fiscal_period is None:
@@ -583,7 +484,6 @@ class InboxSourceAdapter:
 
 
 def _bounded_copy(descriptor: int, target: Path, limit: int, label: str) -> None:
-    """Copy an opened regular file (see `open_contained`) of at most `limit` bytes."""
     try:
         with os.fdopen(descriptor, "rb") as handle, target.open("wb") as sink:
             if os.fstat(handle.fileno()).st_size > limit:
@@ -603,8 +503,6 @@ def _bounded_copy(descriptor: int, target: Path, limit: int, label: str) -> None
 
 
 def _instance_picker(archive: Path) -> Callable[[Sequence[str]], str]:
-    """The entrypoint chooser for `store_zip_package`: exactly one instance member."""
-
     def pick(names: Sequence[str]) -> str:
         with zipfile.ZipFile(archive) as package:
             found = [name for name in names if _is_instance(package, name)]
@@ -614,7 +512,6 @@ def _instance_picker(archive: Path) -> Callable[[Sequence[str]], str]:
 
 
 def _is_instance(package: zipfile.ZipFile, name: str) -> bool:
-    """`.xbrl`, an `.xml` whose root is `xbrli:xbrl`, or an inline `.xhtml`/`.html`."""
     suffix = PurePosixPath(name).suffix.lower()
     if suffix == ".xbrl":
         return True
@@ -641,7 +538,6 @@ def _iterparse(stream: IO[bytes], events: tuple[str, ...]) -> Iterator[tuple[str
 
 
 def _root_tag(stream: IO[bytes]) -> str | None:
-    """The root element's `{namespace}name`, without entities, DTDs or network."""
     from lxml import etree
 
     try:
@@ -653,7 +549,6 @@ def _root_tag(stream: IO[bytes]) -> str | None:
 
 
 def _declares_inline_xbrl(stream: IO[bytes]) -> bool:
-    """Whether a well-formed XHTML document declares the inline XBRL namespace."""
     from lxml import etree
 
     try:

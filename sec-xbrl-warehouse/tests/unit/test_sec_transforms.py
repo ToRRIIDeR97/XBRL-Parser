@@ -124,7 +124,6 @@ def test_sec_transform_rejects_unmapped_input(function, displayed: str, monkeypa
 
     from arelle.formula.XPathContext import FunctionArgType
 
-    # Arelle installs gettext's `_` when a controller starts; these run without one.
     monkeypatch.setattr(builtins, "_", str, raising=False)
 
     with pytest.raises(FunctionArgType):
@@ -146,5 +145,4 @@ def test_registry_covers_required_transforms() -> None:
 
 
 def test_booltrue_and_boolfalse_are_not_sec_transforms() -> None:
-    # They are not in the SEC registry, so Arelle must report them as invalid.
     assert not {"booltrue", "boolfalse"} & set(t.SEC_TRANSFORMS)

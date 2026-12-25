@@ -1,5 +1,3 @@
-"""Independent verification tests for 14-clickhouse-schema-slimming."""
-
 from __future__ import annotations
 
 from decimal import Decimal
@@ -11,7 +9,6 @@ from support14v import EXT, GAAP, bundle, concept, fact
 from sec_xbrl_warehouse.domain.enums import FactValueKind
 
 
-# AC-3 boundaries: numeric raw text equal to the canonical value is dropped; formatted text is kept.
 @pytest.mark.parametrize(
     ("raw", "value", "kept"),
     [("1000", Decimal(1000), False), ("1,000", Decimal(1000), True), ("(5)", Decimal(-5), True), ("1.50", Decimal("1.50"), False)],
@@ -23,7 +20,6 @@ def test_ac3_numeric_raw_value_rules(raw: str, value: Decimal, kept: bool) -> No
     assert (table.column("raw_value").to_pylist()[0] is not None) is kept
 
 
-# AC-3: nil facts and text that differs from the stored text keep their raw value.
 def test_ac3_text_that_differs_is_kept() -> None:
     from sec_xbrl_warehouse.infrastructure.storage.clickhouse import facts_table
 
@@ -32,7 +28,6 @@ def test_ac3_text_that_differs_is_kept() -> None:
     assert table.column("raw_value").to_pylist() == ["<p>Policy</p>"]
 
 
-# AC-4: standard concepts are stored once across filings; the filing view still lists what each filing uses.
 @pytest.mark.integration
 def test_ac4_taxonomy_concepts_dedupe_across_filings(clickhouse_settings) -> None:
     from sec_xbrl_warehouse.infrastructure.storage.clickhouse import ClickHouseWarehouse

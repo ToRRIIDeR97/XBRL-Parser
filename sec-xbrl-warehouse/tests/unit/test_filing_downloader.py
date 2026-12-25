@@ -51,7 +51,6 @@ def test_select_package_files_includes_xbrl_and_primary() -> None:
     assert "example-20251231.xsd" in selected
     assert "filingSummary.xml" in selected
     assert "logo.jpg" not in selected
-    # Without FilingSummary InputFiles, only the primary `.htm` is an inline input.
     assert "report.html" not in selected
 
 
@@ -119,7 +118,6 @@ def test_archive_and_materialize_round_trip(tmp_path: Path) -> None:
     materialized = downloader.materialize_package(archived, tmp_path / "out")
     assert materialized.name == "example-20251231.htm"
     assert materialized.is_file()
-    # Raw artifacts are never deleted by the application (no delete API).
     assert not hasattr(downloader, "delete_source_files")
 
 
@@ -331,14 +329,11 @@ def test_classic_filing_entrypoint_is_instance_not_html_report():
         acquired_at=datetime.now(UTC),
     )
     assert _choose_entrypoint(classic) == "example-20251231.xml"
-    # Unknown inline status keeps the primary document.
     unknown = classic.model_copy(update={"filing": _filing()})
     assert _choose_entrypoint(unknown) == "example-20251231.htm"
 
 
 class _NamedHttp:
-    """Serves fixed bytes by file name and counts requests."""
-
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = files
         self.requested: list[str] = []

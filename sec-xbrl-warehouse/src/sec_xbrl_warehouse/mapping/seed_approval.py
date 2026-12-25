@@ -1,5 +1,3 @@
-"""Approve reviewed seed candidates as family mappings, with reviewer and rationale."""
-
 from __future__ import annotations
 
 from collections.abc import Collection
@@ -16,9 +14,7 @@ class SeedApproval:
     namespace: str
     concept_name: str
     created: bool
-    # True when an identical approval (same reviewer and rationale) already existed.
     already_approved: bool = False
-    # Dry runs: True when the real run would create a new mapping version.
     would_create: bool = False
 
 
@@ -53,14 +49,6 @@ async def approve_seed_candidates(
     metrics: Collection[str] | None = None,
     dry_run: bool = False,
 ) -> list[SeedApproval]:
-    """Approve each selected seed candidate as a family mapping (`namespace="us-gaap"`).
-
-    Seeds stay candidates until a person runs this with a reviewer and a
-    rationale; both are recorded on every mapping. Already-approved mappings
-    aren't versioned again (`created=False`). `dry_run` writes nothing and sets
-    `would_create` on each item a real run with the same reviewer and rationale
-    would create. `metrics` limits the run to those codes.
-    """
     if not reviewer.strip() or not rationale.strip():
         raise ValueError("A reviewer and a rationale are required to approve seeds")
     if metrics is not None:

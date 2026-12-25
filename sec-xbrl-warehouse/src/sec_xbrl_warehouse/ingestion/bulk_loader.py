@@ -53,8 +53,6 @@ _LINEAGE = ("_artifact_id", "_source_period", "_source_revision", "_row_hash", "
 
 
 class BulkArtifactLoader:
-    """Load one verified SEC FSNDS ZIP into Parquet and ClickHouse."""
-
     def __init__(
         self,
         reader: SecTsvBatchReader,
@@ -87,12 +85,6 @@ class BulkArtifactLoader:
         *,
         job_id: UUID | None = None,
     ) -> LoadStats:
-        """Execute a restartable, idempotent artifact load.
-
-        Stages: checksum -> VALIDATING -> LOADING (per table) -> RECONCILING ->
-        COMPLETE. Schema/data failures mark QUARANTINED; the caller re-raises so
-        transient infrastructure failures mark FAILED.
-        """
         artifact = await self.control.get_source_artifact(artifact.id)
         if artifact.state == ArtifactState.COMPLETE:
             return LoadStats.model_validate(artifact.details["load_stats"])
@@ -202,7 +194,6 @@ class BulkArtifactLoader:
         return checksum
 
     def _build_sub_lookup(self, local_zip: Path) -> _SubLookup:
-        """Read the SUB member once to denormalize CIK/form/filed fields on NUM/TXT."""
         lookup = _SubLookup()
         try:
             for batch in self.reader.iter_batches(local_zip, SecTable.SUB):
@@ -228,11 +219,6 @@ class BulkArtifactLoader:
         job_id: UUID | None = None,
         source_checksum: str | None = None,
     ) -> tuple[int, tuple[str, ...]]:
-        """Stream, type, enrich, archive, and load one SEC source table.
-
-        The ZIP is re-opened per stage so no stage holds a decompressed member;
-        memory stays bounded to `batch_rows`.
-        """
         count = 0
         keys: list[str] = []
         batches = self.reader.iter_batches(local_zip, table)
@@ -326,7 +312,6 @@ class BulkArtifactLoader:
         artifact_id: UUID,
         expected_rows: dict[str, int],
     ) -> tuple[int, dict[str, Any]]:
-        """Return `(issue_count, details)` after source-to-gold row-count checks."""
         checks = await asyncio.to_thread(
             ArtifactReconciler(self.warehouse).run, str(artifact_id), expected_rows
         )
@@ -355,11 +340,6 @@ def enrich_sec_batch(
     ingested_at: datetime | None = None,
     rows: list[dict[str, Any]] | None = None,
 ) -> pa.RecordBatch:
-    """Enrich a typed batch into the exact `sec_warehouse_schema` contract.
-
-    Adds SUB-derived columns (NUM/TXT), ingest lineage, and a deterministic row
-    hash over source-controlled values (timestamps excluded).
-    """
     target = sec_warehouse_schema(table)
     typed = batch if isinstance(batch, pa.RecordBatch) else batch.to_batches()[0]
     metadata = typed.schema.metadata or {}
@@ -424,8 +404,6 @@ def enrich_sec_batch(
 
 
 class _SubLookup:
-    """Disk-backed bounded-memory projection of SUB used by NUM/TXT batches."""
-
     def __init__(self) -> None:
         with tempfile.NamedTemporaryFile(
             prefix="xbrl-sub-", suffix=".sqlite", delete=False

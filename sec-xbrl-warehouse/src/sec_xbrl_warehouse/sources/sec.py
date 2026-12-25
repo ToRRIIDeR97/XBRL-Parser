@@ -1,5 +1,3 @@
-"""The SEC source adapter: today's EDGAR discovery, package download, and dei fiscal focus."""
-
 from __future__ import annotations
 
 import re
@@ -22,15 +20,7 @@ _CIK = re.compile(r"[0-9]{1,10}")
 
 
 class SecSourceAdapter:
-    """Wraps `SecSubmissionsDiscovery`, `SecDailyIndexDiscovery`, `FilingPackageDownloader`,
-    and `derive_fiscal_focus` without changing what they request or produce.
-
-    Collaborators are optional so parse-only workers (no SEC client) can still
-    route fiscal focus here; a missing one raises `ConfigurationError` when used.
-    """
-
     code = SEC_SOURCE
-    # The US taxonomy list is `required_prefixes` in `config/taxonomy_packages.yml`.
     taxonomy_prefixes: tuple[str, ...] = ()
 
     def __init__(
@@ -47,9 +37,6 @@ class SecSourceAdapter:
         self.downloader = downloader
         self.submissions = submissions
         self.daily_index = daily_index
-        # Daily indexes carry no company data: with `http` and a `companies` store
-        # (`known_company_ciks`, `stale_company_ciks`, `upsert_company`), new or stale
-        # CIKs are fetched and stored here, one at a time.
         self.http = http
         self.companies = companies
         self.data_api_base = data_api_base
@@ -57,7 +44,6 @@ class SecSourceAdapter:
 
     async def discover(self, request: DiscoveryRequest) -> DiscoveryResult:
         if request.entity is not None:
-            # One issuer from its submissions JSON: the same request yields the company.
             if _CIK.fullmatch(request.entity) is None:
                 raise ValueError(f"SEC entity must be CIK digits: {request.entity!r}")
             company, filings = await self._require(self.submissions).discover_with_company(
@@ -74,8 +60,6 @@ class SecSourceAdapter:
         )
         if self.http is None or self.companies is None:
             return DiscoveryResult(filings=tuple(filings))
-        # Stored one by one as fetched, so a retry after a partial failure skips the
-        # CIKs already stored instead of fetching the whole batch again.
         stored = await enrich_companies(
             self.companies,
             self.http,
@@ -95,7 +79,6 @@ class SecSourceAdapter:
     def fiscal_focus(
         self, bundle: XbrlExtractionBundle
     ) -> tuple[XbrlExtractionBundle, Sequence[ValidationIssue]]:
-        """Filing fiscal fields from the bundle's dei facts (`derive_fiscal_focus`)."""
         filing, issues = derive_fiscal_focus(bundle)
         return bundle.model_copy(update={"filing": filing}), issues
 

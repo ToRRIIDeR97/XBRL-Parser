@@ -102,11 +102,8 @@ def _forge(downloader, manifest, entries: dict[str, bytes]) -> FilingPackageMani
 @pytest.mark.parametrize(
     "entries",
     [
-        # An extra file not in the manifest.
         {"example-20251231.htm": b"<html/>", "example-20251231.xsd": b"<schema/>", "x.js": b"1"},
-        # A manifest member missing from the archive.
         {"example-20251231.htm": b"<html/>"},
-        # Matching archive checksum but member bytes differ from the manifest.
         {"example-20251231.htm": b"<html>evil</html>", "example-20251231.xsd": b"<schema/>"},
     ],
 )
@@ -121,7 +118,6 @@ async def test_storage_report_lists_reclaimable_objects_without_deleting(tmp_pat
     downloader, manifest = await _archived(tmp_path)
     store = downloader.object_store
     assert isinstance(store, LocalObjectStore)
-    # Legacy loose copies of the archived members, and one orphan with no archive.
     for member in manifest.members:
         data = {"example-20251231.htm": b"<html/>", "example-20251231.xsd": b"<schema/>"}[
             member.name

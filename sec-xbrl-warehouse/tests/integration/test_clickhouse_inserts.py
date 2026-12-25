@@ -35,7 +35,6 @@ def warehouse(clickhouse_settings: Settings) -> ClickHouseWarehouse:
 
 
 def test_sec_bulk_tables_load_and_dedupe(warehouse: ClickHouseWarehouse) -> None:
-    """Load a typed batch per SEC table; second load must not change logical counts."""
     fixture = Path(__file__).parents[1] / "fixtures/fsnds-mini.zip"
     from sec_xbrl_warehouse.ingestion.bulk_loader import enrich_sec_batch
     from sec_xbrl_warehouse.ingestion.sec_tsv import SecTsvBatchReader
@@ -56,13 +55,9 @@ def test_sec_bulk_tables_load_and_dedupe(warehouse: ClickHouseWarehouse) -> None
         )
         first = warehouse.insert_sec_batch(table, enriched)
         assert first == enriched.num_rows, table
-        # Re-load same logical rows -> ReplacingMergeTree collapses duplicates.
         again = warehouse.insert_sec_batch(table, enriched)
         assert again == enriched.num_rows, table
 
-    # Verify deduplicated logical count equals source row count (1 per table).
-    # ReplacingMergeTree merges are asynchronous; use argMax to get the logical
-    # latest-revision state without depending on background merges.
     for table in SecTable:
         target = {
             SecTable.SUB: "sec_submissions",
@@ -160,7 +155,6 @@ def test_xbrl_publication_and_canonical_views_are_replay_safe(
     )
     assert warehouse.insert_canonical_facts((canonical,)) == 1
 
-    # Replays write physical rows but preserve one logical latest row.
     warehouse.insert_xbrl_bundle(bundle)
     warehouse.publish_xbrl_bundle(bundle, counts)
     warehouse.insert_canonical_facts((canonical,))
@@ -240,7 +234,7 @@ def test_statement_lines_are_replay_safe_and_latest_revision_only(
     counts = warehouse.insert_xbrl_bundle(bundle)
     assert (counts["roles"], counts["statement_lines"]) == (1, 3)
     warehouse.publish_xbrl_bundle(bundle, counts)
-    warehouse.insert_xbrl_bundle(bundle)  # replay
+    warehouse.insert_xbrl_bundle(bundle)
     revised = bundle.model_copy(update={"extraction_revision": 2})
     revised = revised.model_copy(update={"relationships": revised.relationships[:1]})
     revised_counts = warehouse.insert_xbrl_bundle(revised)
@@ -366,12 +360,12 @@ def test_disclosures_keep_recast_filings_and_latest_revision_only(
 
     original = bundle("0000000011-26-000001", 100, 1)
     recast = bundle("0000000011-27-000001", 90, 1)
-    for item in (original, recast, original):  # the second `original` is a replay
+    for item in (original, recast, original):
         counts = warehouse.insert_xbrl_bundle(item)
         assert (counts["cover_pages"], counts["segment_facts"]) == (1, 1)
         warehouse.publish_xbrl_bundle(item, counts)
     revised = bundle("0000000011-26-000001", 101, 2)
-    warehouse.insert_xbrl_bundle(revised)  # unpublished: readers keep revision 1
+    warehouse.insert_xbrl_bundle(revised)
     query = (
         "SELECT accession, extraction_revision, member_label, value FROM v_segment_facts_latest "
         "WHERE cik = 11 ORDER BY accession"
@@ -392,7 +386,6 @@ def test_disclosures_keep_recast_filings_and_latest_revision_only(
     )
     assert covers[0]["n"] == 2
 
-    # The API's query methods see only the republished revision.
     from sec_xbrl_warehouse.query.service import QueryService
 
     service = QueryService(warehouse)
@@ -476,7 +469,7 @@ def test_series_rebuild_versions_priority_and_company_mirror(
         ("us-gaap", "Revenues"): 2,
     }
     rebuild_metric_series(warehouse, cik, priorities=priorities)
-    rebuild_metric_series(warehouse, cik, priorities=priorities)  # replay is idempotent
+    rebuild_metric_series(warehouse, cik, priorities=priorities)
     service = QueryService(warehouse)
 
     def annual(**kwargs):

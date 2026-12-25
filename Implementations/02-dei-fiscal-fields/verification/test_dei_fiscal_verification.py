@@ -1,5 +1,3 @@
-"""Independent verification tests for 02-dei-fiscal-fields."""
-
 from __future__ import annotations
 
 import asyncio
@@ -218,7 +216,6 @@ def _issues(control: _Control, code: str) -> list:
     return [issue for issue in control.issues if issue.code == code]
 
 
-# AC-3: dimensional (co-registrant) dei facts never decide the filing focus.
 def test_ac3_dimensional_dei_facts_are_ignored() -> None:
     bundle = _bundle(
         _filing(),
@@ -235,7 +232,6 @@ def test_ac3_dimensional_dei_facts_are_ignored() -> None:
     assert not _issues(control, "warehouse:fiscalFocusConflict")
 
 
-# AC-4: conflicting non-dimensional values are not guessed; ingestion still completes.
 def test_ac4_conflicting_values_leave_fields_null_with_error_issue() -> None:
     bundle = _bundle(
         _filing(),
@@ -254,7 +250,6 @@ def test_ac4_conflicting_values_leave_fields_null_with_error_issue() -> None:
     assert conflicts[0].accession == "0000000001-26-000001"
 
 
-# AC-5: values are normalized; values outside the dei enumeration are rejected.
 @pytest.mark.parametrize(
     ("raw", "expected", "invalid"),
     [("fy", "FY", False), (" q3 ", "Q3", False), ("H1", "H1", False), ("Q5", None, True)],
@@ -269,7 +264,6 @@ def test_ac5_fiscal_period_normalization(raw: str, expected: str | None, invalid
     assert bool(_issues(control, "warehouse:fiscalFocusInvalid")) is invalid
 
 
-# AC-6: no dei facts means no fabricated values and no fiscal diagnostics.
 def test_ac6_missing_dei_keeps_discovery_values() -> None:
     filing = _filing(fiscal_year=2025, fiscal_period="FY")
     _, control, warehouse = _ingest(_bundle(filing, (_revenue(),)), filing)
@@ -280,7 +274,6 @@ def test_ac6_missing_dei_keeps_discovery_values() -> None:
     assert _fiscal_columns(warehouse) == {(None, None)}
 
 
-# AC-1 boundary: report_date comes from dei only when discovery did not supply one.
 def test_ac1_report_date_fills_gap_but_keeps_discovery_value() -> None:
     end = _fact("DocumentPeriodEndDate", "2025-12-31").model_copy(
         update={"value_kind": FactValueKind.DATE, "value_text": None, "value_date": date(2025, 12, 31)}

@@ -68,7 +68,6 @@ async def test_mapping_specificity_and_review_workflow(postgres_settings: Settin
         assert [item.id for item in issuer] == [cik_mapping.id]
         assert [item.id for item in taxonomy] == [taxonomy_mapping.id]
         assert [item.id for item in fallback] == [global_mapping.id]
-        # Looking up many keys in one query gives each key its single-key result.
         keys = [
             (namespace, "Revenues", "2025"),
             (namespace, "Revenues", "2024"),
@@ -129,8 +128,6 @@ async def test_mapping_specificity_and_review_workflow(postgres_settings: Settin
         assert len(await repository.list_reviews()) == 1
         await repository.resolve_review(review, cik_mapping)
         assert await repository.list_reviews() == []
-        # Reviews are per concept: a later filing updates the open review, and
-        # replaying a filing doesn't inflate its cumulative counts.
         requests = [
             (fact.model_copy(update={"fact_id": str(i)}), (), {"reason": "bulk"})
             for i in range(1001)

@@ -7,18 +7,12 @@ from sec_xbrl_warehouse.exceptions import WarehouseWriteError
 
 
 def _pa() -> Any:
-    """Import PyArrow lazily so configuration-only commands remain lightweight."""
     import pyarrow as pa
 
     return pa
 
 
 def sec_source_schema(table: SecTable) -> Any:
-    """Raw lexical schema for one SEC tab-delimited member.
-
-    Every field is nullable UTF-8 at this stage. Typing occurs only after the
-    lexical value and source line are available for diagnostics.
-    """
     pa = _pa()
     from sec_xbrl_warehouse.ingestion.sec_tsv import SEC_HEADERS
 
@@ -43,8 +37,6 @@ LINEAGE_COLUMNS: tuple[str, ...] = (
     "_ingested_at",
 )
 
-# NUM/TXT carry SUB-derived denormalization columns in the warehouse contract;
-# the typed mid-step does not produce them.
 _SUB_DERIVED_COLUMNS: dict[SecTable, tuple[str, ...]] = {
     SecTable.NUM: ("cik", "filed", "form", "fy", "fp"),
     SecTable.TXT: ("cik", "filed", "form", "fy", "fp"),
@@ -52,12 +44,6 @@ _SUB_DERIVED_COLUMNS: dict[SecTable, tuple[str, ...]] = {
 
 
 def sec_typed_schema(table: SecTable) -> Any:
-    """Exact typed Arrow contract for one source table before enrichment.
-
-    This is the boundary between `sec_source_schema` (raw lexical strings) and
-    `sec_warehouse_schema` (enriched + lineage). Column order and types match the
-    warehouse contract so enrichment can append the missing columns positionally.
-    """
     pa = _pa()
     dropped = set(LINEAGE_COLUMNS) | set(_SUB_DERIVED_COLUMNS.get(table, ()))
     fields = [field for field in sec_warehouse_schema(table) if field.name not in dropped]
@@ -65,7 +51,6 @@ def sec_typed_schema(table: SecTable) -> Any:
 
 
 def sec_warehouse_schema(table: SecTable) -> Any:
-    """Exact typed/enriched Arrow contract for a ClickHouse SEC bulk table."""
     pa = _pa()
     decimal = pa.decimal256(76, 18)
     schemas: dict[SecTable, list[Any]] = {
@@ -217,7 +202,6 @@ def sec_warehouse_schema(table: SecTable) -> Any:
 
 
 def xbrl_warehouse_schema(entity: str) -> Any:
-    """Exact Arrow contracts for full-fidelity Arelle entities."""
     pa = _pa()
     decimal = pa.decimal256(76, 18)
     common_revision = [
@@ -422,7 +406,6 @@ def xbrl_warehouse_schema(entity: str) -> Any:
 
 
 def clickhouse_facts_schema() -> Any:
-    """`xbrl_facts` as inserted into ClickHouse: the silver schema plus `raw_value_scale`."""
     pa = _pa()
     return xbrl_warehouse_schema("facts").append(pa.field("raw_value_scale", pa.uint8()))
 
@@ -505,7 +488,6 @@ def canonical_fact_schema() -> Any:
 
 
 def require_exact_schema(actual: Any, expected: Any, *, name: str) -> None:
-    """Reject missing/reordered/type-incompatible Arrow fields before writing."""
     if actual.names != expected.names:
         raise WarehouseWriteError(
             f"Arrow column mismatch for {name}: expected={expected.names}, actual={actual.names}"

@@ -12,11 +12,6 @@ from sec_xbrl_warehouse.exceptions import XbrlExtractionError
 
 
 def _json_chunks(value: Any, *, top: bool = True) -> Iterator[bytes]:
-    """JSON for `value`, expanding only the top-level model and its containers.
-
-    Nested models (facts, contexts, ...) are serialized whole by pydantic-core,
-    which gives the same bytes as walking their fields one scalar at a time.
-    """
     if isinstance(value, BaseModel):
         if not top:
             yield to_json(value)
@@ -46,11 +41,6 @@ _BUFFER_BYTES = 1024 * 1024
 
 
 def write_json(value: Any, path: Path, max_bytes: int) -> None:
-    """Serialize entity-by-entity without a whole-bundle dict/string/bytes copy.
-
-    A path ending in `.zst` is written as a zstd stream; `max_bytes` always bounds
-    the uncompressed JSON.
-    """
     size = 0
     pending = bytearray()
     try:
@@ -71,10 +61,6 @@ def write_json(value: Any, path: Path, max_bytes: int) -> None:
 
 
 def read_bundle(path: Path, max_bytes: int) -> XbrlExtractionBundle:
-    """Read plain or zstd-compressed extraction JSON (detected by content).
-
-    `max_bytes` bounds the uncompressed JSON, checked while decompressing.
-    """
     with path.open("rb") as handle:
         compressed = handle.read(len(_ZSTD_MAGIC)) == _ZSTD_MAGIC
     if not compressed:

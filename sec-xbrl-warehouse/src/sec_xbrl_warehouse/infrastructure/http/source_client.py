@@ -1,12 +1,3 @@
-"""Rate-limited, host-allowlisted HTTP client for one source (regulator).
-
-`SourceHttpClient` enforces a `SourcePolicy`: only the policy's hosts over HTTPS
-(every redirect hop is validated before it is requested), the policy's headers,
-rate and concurrency, the configured byte limits and retries, and the source's
-egress lock, taken once before the first allowed request. `SecHttpClient` is this
-client with the SEC policy.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,9 +36,6 @@ _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
 class SourceHttpClient:
-    """Rate-limited HTTP client restricted to one source's hosts."""
-
-    # Raised for refused or failed requests; `SecHttpClient` raises `SecAccessError`.
     error: type[SourceAccessError] = SourceAccessError
 
     def __init__(
@@ -59,10 +47,7 @@ class SourceHttpClient:
     ) -> None:
         self.settings = settings
         self.policy = policy
-        # Messages and log events name the source ("SEC" for the SEC client).
         self.label = "SEC" if policy.code == SEC_SOURCE else policy.code
-        # Taken once, right before the first request that passes URL validation;
-        # released on exit. None keeps the client lock-free (tests).
         self.egress_lock = egress_lock
         self._egress_held = False
         self._egress_guard = asyncio.Lock()
@@ -96,7 +81,6 @@ class SourceHttpClient:
                 await self.egress_lock.release()
 
     async def ensure_egress(self) -> None:
-        """Hold the egress lock before the first request (no-op without a lock)."""
         if self.egress_lock is None:
             return
         if self._egress_held:
@@ -110,17 +94,15 @@ class SourceHttpClient:
                 self._egress_held = True
 
     def _check_identity(self) -> None:
-        """Refuse to send before the source's identity is configured (SEC: user agent)."""
+        pass
 
     def _deferred(self, retry_at: datetime) -> SourceRetryDeferred:
         return SourceRetryDeferred(retry_at, self.label)
 
     def _show(self, text: object) -> str:
-        """`text` with the policy's credential parameters masked (logs, errors, files)."""
         return self.policy.redact(str(text))
 
     def _scrub(self, exc: BaseException) -> BaseException:
-        """Mask credentials in a library exception before it is chained or logged."""
         if self.policy.secret_params:
             exc.args = tuple(self._show(arg) if isinstance(arg, str) else arg for arg in exc.args)
         return exc
@@ -144,7 +126,6 @@ class SourceHttpClient:
             raise self.error(f"Invalid {self.label} URL") from exc
 
     async def _buffered_request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        # The policy's headers go on every request, so an injected client sends them too.
         kwargs["headers"] = {**self.headers, **(kwargs.get("headers") or {})}
         async with self.client.stream(method, url, **kwargs) as response:
             body = bytearray()
@@ -270,12 +251,6 @@ class SourceHttpClient:
         expected_sha256: str | None = None,
         max_bytes: int | None = None,
     ) -> tuple[Path, str, int, dict[str, str]]:
-        """Download a source artifact to `destination` and return metadata.
-
-        Resume-safe: a partial file records its size and the server
-        ETag/Last-Modified. A resume re-hashes the partial and uses If-Range;
-        malformed ranges, changed validators, and incomplete bodies are rejected.
-        """
         self._validate_url(url)
         self._check_identity()
         await self.ensure_egress()
@@ -300,7 +275,6 @@ class SourceHttpClient:
                 prior = json.loads(sidecar.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
                 prior = {}
-        # The sidecar records the URL with credential parameters masked.
         shown = self._show(url)
         try:
             reusable_partial = (
@@ -331,7 +305,6 @@ class SourceHttpClient:
 
         expected_total: int | None = None
         async with self._stream_response(url, headers_to_send) as response:
-            # A 200 response means the server ignored the Range; restart.
             if response.status_code == 200:
                 digest = hashlib.sha256()
                 total = 0
@@ -510,11 +483,6 @@ class SourceHttpClient:
             )
 
     def _retry_delay(self, header: str | None, attempt: int) -> float:
-        """Backoff with jitter, or the server's `Retry-After` (seconds or HTTP date).
-
-        A delay over a minute releases the worker (`SourceRetryDeferred`) instead
-        of sleeping; an absurd `Retry-After` is refused for operator review.
-        """
         delay = min(60.0, 2**attempt + random.random())
         if header:
             try:
@@ -539,8 +507,6 @@ _LOG_SECRET_PARAMS: set[str] = set()
 
 
 class _RedactSecretParams(logging.Filter):
-    """Masks credential query parameters in httpx/httpcore log records (request URLs)."""
-
     def filter(self, record: logging.LogRecord) -> bool:
         if _LOG_SECRET_PARAMS:
             message = record.getMessage()
@@ -554,7 +520,6 @@ _LOG_FILTER = _RedactSecretParams()
 
 
 def _redact_library_logs(names: frozenset[str]) -> None:
-    """Install the redaction filter on the HTTP libraries' loggers (idempotent)."""
     _LOG_SECRET_PARAMS.update(names)
     for name in ("httpx", "httpcore"):
         library = logging.getLogger(name)

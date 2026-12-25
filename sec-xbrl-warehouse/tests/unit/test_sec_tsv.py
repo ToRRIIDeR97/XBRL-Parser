@@ -32,7 +32,6 @@ def _text_archive(tmp_path: Path, value: str, *, header: bool = False) -> Path:
                 lines = data.decode().splitlines()
                 fields = lines[0 if header else 1].split("\t")
                 fields[-1] = value
-                # Retain the original row to exercise failure after a yielded batch.
                 data = (
                     "\n".join(["\t".join(fields)] if header else [*lines, "\t".join(fields)]) + "\n"
                 ).encode()
@@ -232,7 +231,6 @@ def test_coerce_uses_decimal_without_float_loss() -> None:
         "dcml": "1",
     }
     typed = coerce_sec_batch(SecTable.NUM, [row], start_line=2)
-    # decimal256(76,18) rescales 0.1 to an 18-digit fraction; compare numerically.
     assert typed.column("value_decimal")[0].as_py() == Decimal("0.1")
 
 

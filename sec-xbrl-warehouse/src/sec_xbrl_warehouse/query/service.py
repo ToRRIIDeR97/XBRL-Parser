@@ -51,8 +51,6 @@ class FactQuery(BaseModel):
 
 
 class QueryService:
-    """Safe, bounded ClickHouse query façade for API and CLI consumers."""
-
     def __init__(self, warehouse: Warehouse, metrics_path: Path | None = None) -> None:
         self.warehouse = warehouse
         self.metrics: list[dict[str, Any]] = (
@@ -216,11 +214,6 @@ class QueryService:
         period_types: Sequence[str] | None = None,
         limit: int = 5_000,
     ) -> list[dict[str, Any]]:
-        """Standardized series points from the company's newest `metric_series` build.
-
-        `latest` returns each point's newest version known at `as_of` (now when
-        omitted); `as_reported` returns first-reported values available by then.
-        """
         if cik < 0 or not 1 <= limit <= 10_000:
             raise ValueError("Invalid company or limit")
         if view not in {"latest", "as_reported"}:
@@ -259,7 +252,6 @@ class QueryService:
         )
 
     def cik_for_ticker(self, ticker: str) -> int | None:
-        """Resolve a ticker through the ClickHouse `companies` mirror (newest holder wins)."""
         symbol = ticker.strip().upper()
         if re.fullmatch(r"[A-Z0-9.\-]{1,16}", symbol) is None:
             raise ValueError("Invalid ticker")
@@ -282,7 +274,6 @@ class QueryService:
         exchange: str | None = None,
         source: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Imported companies by ticker prefix, name, or ID; exact tickers first."""
         term = text.strip()
         if not 1 <= len(term) <= 64 or not 1 <= limit <= 100:
             raise ValueError("Search text must be 1 to 64 characters and limit 1 to 100")
@@ -321,7 +312,6 @@ class QueryService:
     def company_filings(
         self, cik: int, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
-        """One row per loaded filing of the company, newest first (from cover pages)."""
         if cik < 0:
             raise ValueError("Invalid company")
         _check_page(limit, offset, max_limit=1_000)
@@ -342,7 +332,6 @@ class QueryService:
         return rows
 
     def metric_catalogue(self) -> list[dict[str, Any]]:
-        """Canonical metric codes with their name, statement, and unit family."""
         keys = ("code", "name", "statement", "period_type", "unit_family", "description")
         return [{key: item.get(key) for key in keys} for item in self.metrics]
 
@@ -379,7 +368,6 @@ class QueryService:
         return rows[0] if rows else None
 
     def cover_page(self, accession: str) -> dict[str, Any] | None:
-        """The filing's cover page from its newest published extraction revision."""
         _check_accession(accession)
         rows = self.warehouse.query(
             """
@@ -424,7 +412,6 @@ class QueryService:
         limit: int = 1_000,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """Segment, product, geographic, and consolidation rows of one filing."""
         _check_accession(accession)
         _check_page(limit, offset, max_limit=10_000)
         selected = sorted(set(kinds or ()))
@@ -477,10 +464,6 @@ class QueryService:
         limit: int | None = None,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """Text blocks of one filing; the HTML itself only when `include_text` is set.
-
-        `limit` defaults to 200, or 100 with `include_text`, which also caps it at 100.
-        """
         _check_accession(accession)
         limit = text_block_limit(limit, include_text=include_text)
         _check_page(limit, offset, max_limit=100 if include_text else 1_000)
@@ -521,7 +504,6 @@ def text_block_limit(limit: int | None, *, include_text: bool) -> int:
 
 
 def _json_number(value: Decimal | None) -> int | float | None:
-    """A stored decimal as a JSON number: exact when integral, else the nearest float."""
     if value is None:
         return None
     return int(value) if value == value.to_integral_value() else float(value)

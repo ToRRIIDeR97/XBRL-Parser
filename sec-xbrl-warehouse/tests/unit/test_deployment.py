@@ -13,6 +13,7 @@ def test_container_connections_use_internal_ports():
     assert services["api"]["environment"]["XBRL_API_PORT"] == 8080
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Compose init runs in a POSIX container")
 @pytest.mark.parametrize("fail_step", ["", "alias", "mb", "anonymous"])
 def test_bucket_setup_quotes_credentials_and_fails_closed(tmp_path, fail_step):
     services = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]

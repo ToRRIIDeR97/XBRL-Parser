@@ -331,3 +331,32 @@ def test_bundle_insert_skips_taxonomy_rows_already_inserted_by_this_process() ->
     second = warehouse.insert_xbrl_bundle(bundle)
     assert second == first
     assert "taxonomy_concepts" not in {name for name, _ in inserted}
+
+
+def test_fast_row_hash_matches_stdlib_for_xbrl_payloads() -> None:
+    from sec_xbrl_warehouse.infrastructure.storage.hashing import (
+        fast_json_hash,
+        stable_json_hash,
+    )
+
+    bundle = _bundle()
+    fact = bundle.facts[0]
+    payload = {
+        "fact": fact.model_dump(mode="json"),
+        "accession": bundle.filing.accession,
+        "extraction_revision": bundle.extraction_revision,
+        "filing": [
+            bundle.filing.cik,
+            bundle.filing.company_name,
+            bundle.filing.form,
+            bundle.filing.filed_date,
+            bundle.filing.fiscal_year,
+            bundle.filing.fiscal_period,
+        ],
+    }
+    relationship = bundle.relationships[0].model_dump(mode="json", exclude={"relationship_id"})
+    assert fast_json_hash(payload) == stable_json_hash(payload)
+    assert fast_json_hash({"relationship": relationship}) == stable_json_hash(
+        {"relationship": relationship}
+    )
+    assert facts_table(bundle).column("_row_hash")[0].as_py() == stable_json_hash(payload)

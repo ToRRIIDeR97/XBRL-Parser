@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import csv
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +145,11 @@ SEC_HEADER_ALIASES: dict[SecTable, dict[str, str]] = {
 }
 
 
+@lru_cache(maxsize=8)
+def _source_batch_schema(table: SecTable) -> pa.Schema:
+    return pa.schema([pa.field(name, pa.string(), nullable=True) for name in SEC_HEADERS[table]])
+
+
 @dataclass(frozen=True, slots=True)
 class ZipManifest:
     members: dict[SecTable, str]
@@ -206,43 +212,52 @@ class SecTsvBatchReader:
                 text = bounded_tsv_lines(
                     binary, self.batch_bytes, member_name, len(SEC_HEADERS[table])
                 )
-                reader = csv.DictReader(text, delimiter="\t", strict=True)
+                reader = csv.reader(text, delimiter="\t", strict=True)
                 try:
-                    if reader.fieldnames is None:
+                    header = next(reader, None)
+                    if header is None:
                         raise SchemaDriftError(f"Missing header in {member_name}")
-                    self.validate_header(table, list(reader.fieldnames))
+                    self.validate_header(table, header)
+                    aliases = SEC_HEADER_ALIASES.get(table, {})
+                    keys = [aliases.get(name, name) for name in header]
+                    width = len(header)
                     rows: list[dict[str, str | None]] = []
                     batch_size = 0
                     start_line = 0
                     previous_line = reader.line_num
-                    for row in reader:
+                    for fields in reader:
+                        if not fields:
+                            continue
                         source_line = previous_line + 1
                         previous_line = reader.line_num
-                        if None in row:
+                        if len(fields) > width:
                             raise SchemaDriftError(
                                 f"Extra fields in {member_name} at source line {source_line}"
                             )
-                        aliases = SEC_HEADER_ALIASES.get(table, {})
-                        normalized = {
-                            aliases.get(key, key): _normalize_empty(value)
-                            for key, value in row.items()
-                        }
-                        size = sum(
-                            len(value.encode("utf-8"))
-                            for value in normalized.values()
-                            if value is not None
-                        )
-                        if size > self.batch_bytes:
+                        row_values: Sequence[str | None] = fields
+                        if len(fields) < width:
+                            row_values = [*fields, *((None,) * (width - len(fields)))]
+                        normalized: dict[str, str | None] = {}
+                        row_size = 0
+                        for key, value in zip(keys, row_values, strict=True):
+                            if value == "" or value == "\\N":
+                                value = None
+                            elif value is not None:
+                                row_size += (
+                                    len(value) if value.isascii() else len(value.encode("utf-8"))
+                                )
+                            normalized[key] = value
+                        if row_size > self.batch_bytes:
                             raise ArtifactIntegrityError(
                                 f"Row exceeds byte budget in {member_name} at line {source_line}"
                             )
-                        if rows and batch_size + size > self.batch_bytes:
+                        if rows and batch_size + row_size > self.batch_bytes:
                             yield self._raw_batch(table, member_name, rows, start_line)
                             rows, batch_size = [], 0
                         if not rows:
                             start_line = source_line
                         rows.append(normalized)
-                        batch_size += size
+                        batch_size += row_size
                         if len(rows) >= self.batch_rows:
                             yield self._raw_batch(table, member_name, rows, start_line)
                             rows = []
@@ -252,7 +267,7 @@ class SecTsvBatchReader:
                 except csv.Error as exc:
                     raise ArtifactIntegrityError(
                         f"Invalid TSV in {member_name} near source line "
-                        f"{reader.reader.line_num}: {exc} "
+                        f"{reader.line_num}: {exc} "
                         f"(field limit {SEC_CSV_FIELD_LIMIT} characters)"
                     ) from exc
 
@@ -263,10 +278,7 @@ class SecTsvBatchReader:
         rows: list[dict[str, str | None]],
         start_line: int,
     ) -> pa.RecordBatch:
-        schema = pa.schema(
-            [pa.field(name, pa.string(), nullable=True) for name in SEC_HEADERS[table]]
-        )
-        batch = pa.RecordBatch.from_pylist(rows, schema=schema)
+        batch = pa.RecordBatch.from_pylist(rows, schema=_source_batch_schema(table))
         return batch.replace_schema_metadata(
             {
                 "sec_table": table.value,
@@ -283,8 +295,7 @@ def coerce_sec_batch(
     *,
     start_line: int,
 ) -> pa.RecordBatch:
-    script = _TableCoercion_Class[table]
-    converted = [script(line=start_line + index).convert(row) for index, row in enumerate(rows)]
+    converted = coerce_sec_rows(table, rows, start_line=start_line)
     batch = pa.RecordBatch.from_pylist(converted, schema=sec_typed_schema(table))
     return batch.replace_schema_metadata(
         {
@@ -295,268 +306,280 @@ def coerce_sec_batch(
     )
 
 
-class _TableCoercion:
-    def __init__(self, *, line: int) -> None:
-        self.line = line
-
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        raise NotImplementedError
-
-    def _fail(self, name: str, raw: str | None, exc: Exception) -> None:
-        raise SchemaDriftError(
-            f"Malformed row at source line {self.line}, column {name}={raw!r}: {exc}"
-        ) from exc
-
-    def _string(self, raw: str | None) -> str | None:
-        return _normalize_empty(raw)
-
-    def _int(
-        self,
-        raw: str | None,
-        *,
-        required: bool = True,
-        low: int | None = None,
-        high: int | None = None,
-    ) -> int | None:
-        text = _normalize_empty(raw)
-        if text is None:
-            if required:
-                raise ValueError("required integer column is empty")
-            return None
-        try:
-            value = int(text)
-        except ValueError as exc:
-            raise ValueError(f"integer value {raw!r}") from exc
-        if low is not None and value < low:
-            raise ValueError(f"integer {value} below minimum {low}")
-        if high is not None and value > high:
-            raise ValueError(f"integer {value} above maximum {high}")
-        return value
-
-    def _flag(self, raw: str | None, *, required: bool = True) -> int | None:
-        value = self._int(raw, required=required, low=0, high=1)
-        return value
-
-    def _date(self, raw: str | None) -> date | None:
-        text = _normalize_empty(raw)
-        if text is None:
-            return None
-        try:
-            if len(text) == 8 and text.isdigit():
-                return datetime.strptime(text, "%Y%m%d").date()
-            return date.fromisoformat(text[:10])
-        except (ValueError, OverflowError) as exc:
-            raise ValueError(f"date value {raw!r}") from exc
-
-    def _accepted(self, raw: str | None) -> datetime | None:
-        text = _normalize_empty(raw)
-        if text is None:
-            return None
-        try:
-            if len(text) == 14 and text.isdigit():
-                return datetime.strptime(text, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
-            return datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise ValueError(f"datetime value {raw!r}") from exc
-
-    def _decimal(self, raw: str | None) -> Decimal | None:
-        text = _normalize_empty(raw)
-        if text is None:
-            return None
-        try:
-            return Decimal(text)
-        except InvalidOperation as exc:
-            raise ValueError(f"decimal value {raw!r}") from exc
-
-    def _float(self, raw: str | None) -> float | None:
-        text = _normalize_empty(raw)
-        if text is None:
-            return None
-        try:
-            return float(text)
-        except ValueError as exc:
-            raise ValueError(f"float value {raw!r}") from exc
+def coerce_sec_rows(
+    table: SecTable,
+    rows: list[dict[str, str | None]],
+    *,
+    start_line: int,
+) -> list[dict[str, Any]]:
+    converter = _CONVERTERS[table]
+    return [converter(row, start_line + index) for index, row in enumerate(rows)]
 
 
-class _SubCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name in ("cik",):
-                    out[name] = self._int(raw)
-                elif name in ("sic", "nciks", "floatmems"):
-                    out[name] = self._int(raw, required=False)
-                elif name in ("wksi", "prevrpt", "detail"):
-                    out[name] = self._flag(raw)
-                elif name in ("changed", "period", "filed", "floatdate"):
-                    out[name] = self._date(raw)
-                elif name == "accepted":
-                    out[name] = self._accepted(raw)
-                elif name == "pubfloatusd":
-                    out[name] = self._decimal(raw)
-                elif name == "fy":
-                    out[name] = self._int(raw, required=False)
-                else:
-                    out[name] = self._string(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
+@lru_cache(maxsize=8192)
+def _date_from_text(text: str) -> date:
+    if len(text) == 8 and text.isdigit():
+        return date(int(text[:4]), int(text[4:6]), int(text[6:]))
+    return date.fromisoformat(text[:10])
 
 
-class _TagCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name in ("custom", "abstract"):
-                    out[name] = self._flag(raw)
-                else:
-                    out[name] = self._string(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
+@lru_cache(maxsize=8192)
+def _accepted_from_text(text: str) -> datetime:
+    if len(text) == 14 and text.isdigit():
+        return datetime(
+            int(text[:4]),
+            int(text[4:6]),
+            int(text[6:8]),
+            int(text[8:10]),
+            int(text[10:12]),
+            int(text[12:14]),
+            tzinfo=UTC,
+        )
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-class _DimCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name == "dimh":
-                    out[name] = _normalize_empty(raw) or "0" * 32
-                elif name == "segt":
-                    out[name] = self._flag(raw)
-                else:
-                    out[name] = self._string(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
+def _field_error(line: int, name: str, raw: str | None, exc: Exception) -> SchemaDriftError:
+    return SchemaDriftError(f"Malformed row at source line {line}, column {name}={raw!r}: {exc}")
 
 
-class _NumCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name == "value":
-                    out["value_raw"] = self._string(raw)
-                    out["value_decimal"] = self._decimal(raw)
-                elif name in ("adsh", "tag", "version", "uom", "footnote", "coreg"):
-                    out[name] = self._string(raw)
-                elif name in ("dimh",):
-                    out[name] = _normalize_empty(raw) or "0" * 32
-                elif name in ("ddate",):
-                    out[name] = self._date(raw)
-                elif name in ("qtrs", "iprx", "footlen", "dimn", "dcml"):
-                    out[name] = self._int(raw)
-                elif name in ("durp", "datp"):
-                    out[name] = self._float(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        out.setdefault("value_raw", None)
-        out.setdefault("value_decimal", None)
-        return out
-
-
-class _TxtCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name in (
-                    "adsh",
-                    "tag",
-                    "version",
-                    "lang",
-                    "dimh",
-                    "coreg",
-                    "footnote",
-                    "context",
-                    "value",
-                ):
-                    out[name] = self._string(raw)
-                elif name in ("ddate",):
-                    out[name] = self._date(raw)
-                elif name in ("qtrs", "iprx", "dcml", "escaped", "srclen", "txtlen", "dimn"):
-                    out[name] = (
-                        self._int(raw, required=False)
-                        if name in ("txtlen", "dimn")
-                        else self._int(raw)
-                    )
-                elif name in ("durp", "datp"):
-                    out[name] = self._float(raw)
-                elif name == "footlen":
-                    out[name] = self._int(raw, required=False)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
-
-
-class _RenCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name in ("report",):
-                    out[name] = self._int(raw)
-                elif name in ("parentreport", "ultparentrpt"):
-                    out[name] = self._int(raw, required=False)
-                else:
-                    out[name] = self._string(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
-
-
-class _PreCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name in ("report", "line"):
-                    out[name] = self._int(raw)
-                elif name in ("inpth", "negating"):
-                    out[name] = self._flag(raw)
-                else:
-                    out[name] = self._string(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
-
-
-class _CalCoercion(_TableCoercion):
-    def convert(self, row: dict[str, str | None]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for name, raw in row.items():
-            try:
-                if name in ("grp", "arc"):
-                    out[name] = self._int(raw)
-                elif name == "negative":
-                    out[name] = self._int(raw, low=-1, high=1)
-                else:
-                    out[name] = self._string(raw)
-            except (ValueError, InvalidOperation) as exc:
-                self._fail(name, raw, exc)
-        return out
-
-
-_TableCoercion_Class: dict[SecTable, type[_TableCoercion]] = {
-    SecTable.SUB: _SubCoercion,
-    SecTable.TAG: _TagCoercion,
-    SecTable.DIM: _DimCoercion,
-    SecTable.NUM: _NumCoercion,
-    SecTable.TXT: _TxtCoercion,
-    SecTable.REN: _RenCoercion,
-    SecTable.PRE: _PreCoercion,
-    SecTable.CAL: _CalCoercion,
-}
-
-
-def _normalize_empty(value: str | None) -> str | None:
-    if value is None or value == "" or value == "\\N":
+def _field_str(raw: str | None) -> str | None:
+    if raw is None or raw == "" or raw == "\\N":
         return None
+    return raw
+
+
+def _field_int(
+    raw: str | None,
+    name: str,
+    line: int,
+    *,
+    required: bool = True,
+    low: int | None = None,
+    high: int | None = None,
+) -> int | None:
+    if raw is None or raw == "" or raw == "\\N":
+        if required:
+            raise _field_error(line, name, raw, ValueError("required integer column is empty"))
+        return None
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise _field_error(line, name, raw, ValueError(f"integer value {raw!r}")) from exc
+    if low is not None and value < low:
+        raise _field_error(line, name, raw, ValueError(f"integer {value} below minimum {low}"))
+    if high is not None and value > high:
+        raise _field_error(line, name, raw, ValueError(f"integer {value} above maximum {high}"))
     return value
+
+
+def _field_flag(raw: str | None, name: str, line: int) -> int | None:
+    return _field_int(raw, name, line, low=0, high=1)
+
+
+def _field_date(raw: str | None, name: str, line: int) -> date | None:
+    if raw is None or raw == "" or raw == "\\N":
+        return None
+    try:
+        return _date_from_text(raw)
+    except (ValueError, OverflowError) as exc:
+        raise _field_error(line, name, raw, ValueError(f"date value {raw!r}")) from exc
+
+
+def _field_accepted(raw: str | None, name: str, line: int) -> datetime | None:
+    if raw is None or raw == "" or raw == "\\N":
+        return None
+    try:
+        return _accepted_from_text(raw)
+    except ValueError as exc:
+        raise _field_error(line, name, raw, ValueError(f"datetime value {raw!r}")) from exc
+
+
+def _field_decimal(raw: str | None, name: str, line: int) -> Decimal | None:
+    if raw is None or raw == "" or raw == "\\N":
+        return None
+    try:
+        return Decimal(raw)
+    except (InvalidOperation, ValueError) as exc:
+        raise _field_error(line, name, raw, ValueError(f"decimal value {raw!r}")) from exc
+
+
+def _field_float(raw: str | None, name: str, line: int) -> float | None:
+    if raw is None or raw == "" or raw == "\\N":
+        return None
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise _field_error(line, name, raw, ValueError(f"float value {raw!r}")) from exc
+
+
+def _convert_sub(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "adsh": _field_str(row.get("adsh")),
+        "cik": _field_int(row.get("cik"), "cik", line),
+        "name": _field_str(row.get("name")),
+        "sic": _field_int(row.get("sic"), "sic", line, required=False),
+        "countryba": _field_str(row.get("countryba")),
+        "stprba": _field_str(row.get("stprba")),
+        "cityba": _field_str(row.get("cityba")),
+        "zipba": _field_str(row.get("zipba")),
+        "bas1": _field_str(row.get("bas1")),
+        "bas2": _field_str(row.get("bas2")),
+        "baph": _field_str(row.get("baph")),
+        "countryma": _field_str(row.get("countryma")),
+        "stprma": _field_str(row.get("stprma")),
+        "cityma": _field_str(row.get("cityma")),
+        "zipma": _field_str(row.get("zipma")),
+        "mas1": _field_str(row.get("mas1")),
+        "mas2": _field_str(row.get("mas2")),
+        "countryinc": _field_str(row.get("countryinc")),
+        "stprinc": _field_str(row.get("stprinc")),
+        "ein": _field_str(row.get("ein")),
+        "former": _field_str(row.get("former")),
+        "changed": _field_date(row.get("changed"), "changed", line),
+        "afs": _field_str(row.get("afs")),
+        "wksi": _field_flag(row.get("wksi"), "wksi", line),
+        "fye": _field_str(row.get("fye")),
+        "form": _field_str(row.get("form")),
+        "period": _field_date(row.get("period"), "period", line),
+        "fy": _field_int(row.get("fy"), "fy", line, required=False),
+        "fp": _field_str(row.get("fp")),
+        "filed": _field_date(row.get("filed"), "filed", line),
+        "accepted": _field_accepted(row.get("accepted"), "accepted", line),
+        "prevrpt": _field_flag(row.get("prevrpt"), "prevrpt", line),
+        "detail": _field_flag(row.get("detail"), "detail", line),
+        "instance": _field_str(row.get("instance")),
+        "nciks": _field_int(row.get("nciks"), "nciks", line, required=False),
+        "aciks": _field_str(row.get("aciks")),
+        "pubfloatusd": _field_decimal(row.get("pubfloatusd"), "pubfloatusd", line),
+        "floatdate": _field_date(row.get("floatdate"), "floatdate", line),
+        "floataxis": _field_str(row.get("floataxis")),
+        "floatmems": _field_int(row.get("floatmems"), "floatmems", line, required=False),
+    }
+
+
+def _convert_tag(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "tag": _field_str(row.get("tag")),
+        "version": _field_str(row.get("version")),
+        "custom": _field_flag(row.get("custom"), "custom", line),
+        "abstract": _field_flag(row.get("abstract"), "abstract", line),
+        "datatype": _field_str(row.get("datatype")),
+        "iord": _field_str(row.get("iord")),
+        "crdr": _field_str(row.get("crdr")),
+        "tlabel": _field_str(row.get("tlabel")),
+        "doc": _field_str(row.get("doc")),
+    }
+
+
+def _convert_dim(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "dimh": _field_str(row.get("dimh")) or "0" * 32,
+        "segments": _field_str(row.get("segments")),
+        "segt": _field_flag(row.get("segt"), "segt", line),
+    }
+
+
+def _convert_num(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    value = row.get("value")
+    return {
+        "adsh": _field_str(row.get("adsh")),
+        "tag": _field_str(row.get("tag")),
+        "version": _field_str(row.get("version")),
+        "ddate": _field_date(row.get("ddate"), "ddate", line),
+        "qtrs": _field_int(row.get("qtrs"), "qtrs", line),
+        "uom": _field_str(row.get("uom")),
+        "dimh": _field_str(row.get("dimh")) or "0" * 32,
+        "iprx": _field_int(row.get("iprx"), "iprx", line),
+        "value_raw": _field_str(value),
+        "value_decimal": _field_decimal(value, "value", line),
+        "footnote": _field_str(row.get("footnote")),
+        "footlen": _field_int(row.get("footlen"), "footlen", line),
+        "dimn": _field_int(row.get("dimn"), "dimn", line),
+        "coreg": _field_str(row.get("coreg")),
+        "durp": _field_float(row.get("durp"), "durp", line),
+        "datp": _field_float(row.get("datp"), "datp", line),
+        "dcml": _field_int(row.get("dcml"), "dcml", line),
+    }
+
+
+def _convert_txt(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "adsh": _field_str(row.get("adsh")),
+        "tag": _field_str(row.get("tag")),
+        "version": _field_str(row.get("version")),
+        "ddate": _field_date(row.get("ddate"), "ddate", line),
+        "qtrs": _field_int(row.get("qtrs"), "qtrs", line),
+        "iprx": _field_int(row.get("iprx"), "iprx", line),
+        "lang": _field_str(row.get("lang")),
+        "dcml": _field_int(row.get("dcml"), "dcml", line),
+        "durp": _field_float(row.get("durp"), "durp", line),
+        "datp": _field_float(row.get("datp"), "datp", line),
+        "dimh": _field_str(row.get("dimh")),
+        "dimn": _field_int(row.get("dimn"), "dimn", line, required=False),
+        "coreg": _field_str(row.get("coreg")),
+        "escaped": _field_int(row.get("escaped"), "escaped", line),
+        "srclen": _field_int(row.get("srclen"), "srclen", line),
+        "txtlen": _field_int(row.get("txtlen"), "txtlen", line, required=False),
+        "footnote": _field_str(row.get("footnote")),
+        "footlen": _field_int(row.get("footlen"), "footlen", line, required=False),
+        "context": _field_str(row.get("context")),
+        "value": _field_str(row.get("value")),
+    }
+
+
+def _convert_ren(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "adsh": _field_str(row.get("adsh")),
+        "report": _field_int(row.get("report"), "report", line),
+        "rfile": _field_str(row.get("rfile")),
+        "menucat": _field_str(row.get("menucat")),
+        "shortname": _field_str(row.get("shortname")),
+        "longname": _field_str(row.get("longname")),
+        "roleuri": _field_str(row.get("roleuri")),
+        "parentroleuri": _field_str(row.get("parentroleuri")),
+        "parentreport": _field_int(row.get("parentreport"), "parentreport", line, required=False),
+        "ultparentrpt": _field_int(row.get("ultparentrpt"), "ultparentrpt", line, required=False),
+    }
+
+
+def _convert_pre(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "adsh": _field_str(row.get("adsh")),
+        "report": _field_int(row.get("report"), "report", line),
+        "line": _field_int(row.get("line"), "line", line),
+        "stmt": _field_str(row.get("stmt")),
+        "inpth": _field_flag(row.get("inpth"), "inpth", line),
+        "tag": _field_str(row.get("tag")),
+        "version": _field_str(row.get("version")),
+        "prole": _field_str(row.get("prole")),
+        "plabel": _field_str(row.get("plabel")),
+        "negating": _field_flag(row.get("negating"), "negating", line),
+    }
+
+
+def _convert_cal(row: dict[str, str | None], line: int) -> dict[str, Any]:
+    return {
+        "adsh": _field_str(row.get("adsh")),
+        "grp": _field_int(row.get("grp"), "grp", line),
+        "arc": _field_int(row.get("arc"), "arc", line),
+        "negative": _field_int(row.get("negative"), "negative", line, low=-1, high=1),
+        "ptag": _field_str(row.get("ptag")),
+        "pversion": _field_str(row.get("pversion")),
+        "ctag": _field_str(row.get("ctag")),
+        "cversion": _field_str(row.get("cversion")),
+    }
+
+
+_CONVERTERS: dict[SecTable, Callable[[dict[str, str | None], int], dict[str, Any]]] = {
+    SecTable.SUB: _convert_sub,
+    SecTable.TAG: _convert_tag,
+    SecTable.DIM: _convert_dim,
+    SecTable.NUM: _convert_num,
+    SecTable.TXT: _convert_txt,
+    SecTable.REN: _convert_ren,
+    SecTable.PRE: _convert_pre,
+    SecTable.CAL: _convert_cal,
+}
 
 
 def bounded_tsv_lines(binary: Any, budget: int, member: str, columns: int) -> Iterator[str]:
@@ -571,6 +594,12 @@ def bounded_tsv_lines(binary: Any, budget: int, member: str, columns: int) -> It
             raise ArtifactIntegrityError(
                 f"Row exceeds byte budget in {member} at line {line_number}"
             )
+        if not quoted and b'"' not in raw:
+            if fields + raw.count(b"\t") > columns:
+                raise SchemaDriftError(f"Extra fields in {member} at source line {line_number}")
+            yield raw.decode("utf-8-sig" if line_number == 1 else "utf-8")
+            size, fields, field_start = 0, 1, True
+            continue
         position = 3 if line_number == 1 and raw.startswith(b"\xef\xbb\xbf") else 0
         while position < len(raw):
             if field_start:

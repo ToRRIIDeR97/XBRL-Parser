@@ -322,6 +322,30 @@ def test_stored_packages_materialize_their_instance(tmp_path) -> None:
 
 def test_containment_size_and_missing_files(tmp_path) -> None:
     adapter, store = _adapter(tmp_path, filing_max_bytes=1024)
+    _write(
+        tmp_path / "inbox",
+        "nse",
+        [
+            _row("BIG", "big.xml"),
+            _row("GONE", "gone.xml"),
+            _row("WIN", "C:\\data\\a.xml"),
+            _row("ROOT", "."),
+        ],
+        {"big.xml": _instance("x" * 2048), "real.xml": _instance()},
+    )
+    filings = {f.accession: f for f in _discover(adapter)}
+    for key in ("BIG", "GONE", "WIN", "ROOT"):
+        with pytest.raises(ArtifactIntegrityError):
+            _run(adapter.download_package(filings[f"nse-{key}"]))
+    assert _objects(store) == []
+
+
+def test_symlink_containment_follows_safe_links_and_refuses_escaping_links(
+    tmp_path, symlink_supported
+) -> None:
+    if not symlink_supported:
+        pytest.skip("symlink creation requires privileges on this platform")
+    adapter, store = _adapter(tmp_path, filing_max_bytes=1024)
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "o.xml").write_bytes(_instance())
@@ -331,19 +355,15 @@ def test_containment_size_and_missing_files(tmp_path) -> None:
         [
             _row("LINK-FILE", "escape.xml"),
             _row("LINK-DIR", "dir/o.xml"),
-            _row("BIG", "big.xml"),
-            _row("GONE", "gone.xml"),
-            _row("WIN", "C:\\data\\a.xml"),
-            _row("ROOT", "."),
             _row("INSIDE-LINK", "alias.xml"),
         ],
-        {"big.xml": _instance("x" * 2048), "real.xml": _instance()},
+        {"real.xml": _instance()},
     )
     (inbox / "escape.xml").symlink_to(outside / "o.xml")
     (inbox / "dir").symlink_to(outside, target_is_directory=True)
     (inbox / "alias.xml").symlink_to(inbox / "real.xml")
     filings = {f.accession: f for f in _discover(adapter)}
-    for key in ("LINK-FILE", "LINK-DIR", "BIG", "GONE", "WIN", "ROOT"):
+    for key in ("LINK-FILE", "LINK-DIR"):
         with pytest.raises(ArtifactIntegrityError):
             _run(adapter.download_package(filings[f"nse-{key}"]))
     assert _objects(store) == []
@@ -623,7 +643,9 @@ def test_component_swapped_for_a_symlink_is_refused(monkeypatch, tmp_path) -> No
             inbox_module.open_contained(root, file)
 
 
-def test_index_symlink_outside_is_refused(tmp_path) -> None:
+def test_index_symlink_outside_is_refused(tmp_path, symlink_supported) -> None:
+    if not symlink_supported:
+        pytest.skip("symlink creation requires privileges on this platform")
     adapter, _ = _adapter(tmp_path)
     outside = _write(tmp_path / "elsewhere", "nse", [_row("A-1", "a.xml")])
     root = tmp_path / "inbox" / "nse"

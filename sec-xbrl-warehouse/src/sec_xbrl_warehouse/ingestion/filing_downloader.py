@@ -490,7 +490,19 @@ class FilingPackageDownloader:
                 raise ArtifactIntegrityError(
                     f"Package archive checksum mismatch: {manifest.package_object_key}"
                 )
-            validate_zip_integrity(archive_path, self.settings)
+            validate_zip_integrity(
+                archive_path,
+                self.settings.model_copy(
+                    update={
+                        "zip_max_members": min(
+                            self.settings.zip_max_members, self.settings.filing_max_members
+                        ),
+                        "zip_max_total_bytes": min(
+                            self.settings.zip_max_total_bytes, self.settings.filing_max_bytes
+                        ),
+                    }
+                ),
+            )
             with zipfile.ZipFile(archive_path) as archive:
                 names = {info.filename for info in archive.infolist() if not info.is_dir()}
                 expected = {member.name for member in manifest.members}
@@ -723,8 +735,15 @@ def _write_member(zf: zipfile.ZipFile, name: str, data: bytes | Path) -> None:
 
 def _safe_package_name(name: str) -> str:
     path = PurePosixPath(name)
-    if not name or "\\" in name or path.is_absolute() or ".." in path.parts or "." in path.parts:
-        raise ArtifactIntegrityError(f"Unsafe package member path: {name}")
+    if (
+        not name
+        or "\\" in name
+        or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        or path.is_absolute()
+        or ".." in path.parts
+        or "." in path.parts
+    ):
+        raise ArtifactIntegrityError(f"Unsafe package member path: {name!r}")
     return path.as_posix()
 
 

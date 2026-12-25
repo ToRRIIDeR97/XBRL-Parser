@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from functools import lru_cache
 
 from sec_xbrl_warehouse.domain.enums import FactValueKind
 from sec_xbrl_warehouse.domain.xbrl import XbrlFact
@@ -25,11 +26,8 @@ def normalize_numeric_value(fact: XbrlFact, *, sign_multiplier: int = 1) -> Deci
     return fact.value_decimal * Decimal(sign_multiplier)
 
 
-def normalize_unit(fact: XbrlFact) -> str | None:
-    if fact.unit is None:
-        return None
-    numerators = fact.unit.numerator_measures
-    denominators = fact.unit.denominator_measures
+@lru_cache(maxsize=4096)
+def _normalize_unit_measures(numerators: tuple[str, ...], denominators: tuple[str, ...]) -> str:
     if len(numerators) == 1 and not denominators:
         return MONETARY_MEASURES.get(numerators[0], numerators[0])
     numerator = "*".join(sorted(numerators)) or "1"
@@ -37,16 +35,7 @@ def normalize_unit(fact: XbrlFact) -> str | None:
     return f"{numerator}/{denominator}" if denominator else numerator
 
 
-def fact_semantic_key(fact: XbrlFact) -> tuple[object, ...]:
-    return (
-        fact.concept_namespace,
-        fact.concept_name,
-        fact.taxonomy_version,
-        fact.period_kind.value,
-        fact.period_start,
-        fact.period_end,
-        fact.period_instant,
-        normalize_unit(fact),
-        fact.dimension_hash,
-        fact.language,
-    )
+def normalize_unit(fact: XbrlFact) -> str | None:
+    if fact.unit is None:
+        return None
+    return _normalize_unit_measures(fact.unit.numerator_measures, fact.unit.denominator_measures)

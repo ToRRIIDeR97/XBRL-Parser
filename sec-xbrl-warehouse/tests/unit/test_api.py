@@ -489,3 +489,36 @@ def test_api_sets_security_headers_and_csp():
     assert docs.headers["x-content-type-options"] == "nosniff"
     assert "content-security-policy" not in docs.headers
     client.close()
+
+
+def test_early_auth_rejection_still_sets_security_headers():
+    from sec_xbrl_warehouse.config import Settings
+
+    app = create_app(Settings(_env_file=None, env="test", api_key="k" * 32))
+    app.dependency_overrides[get_query_service] = lambda: QueryService(Warehouse())
+    client = TestClient(app, raise_server_exceptions=False)
+    try:
+        response = client.get("/v1/facts?cik=1")
+        assert response.status_code == 401
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert "default-src 'none'" in response.headers["content-security-policy"]
+    finally:
+        client.close()
+
+
+def test_canonical_metric_is_validated():
+    import pytest
+
+    warehouse = Warehouse()
+    service = QueryService(warehouse)
+    with pytest.raises(ValueError, match="Invalid metric"):
+        service.canonical_series(cik=1, metric="Bad-Metric")
+    app = create_app()
+    app.dependency_overrides[get_query_service] = lambda: service
+    client = TestClient(app, raise_server_exceptions=False)
+    try:
+        assert client.get("/v1/facts/canonical/1/Bad-Metric").status_code == 422
+        assert not warehouse.queries
+    finally:
+        client.close()

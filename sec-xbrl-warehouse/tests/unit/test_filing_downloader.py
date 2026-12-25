@@ -484,3 +484,11 @@ def test_xbrl_zip_over_filing_budget_is_rejected_before_decompression(
             Settings(env="test"),
             filing_downloader._ByteBudget(1024 * 1024),
         )
+
+
+@pytest.mark.parametrize("name", ["a\nb", "a\x00b", "a\x7fb"])
+def test_package_member_control_characters_are_rejected(name: str) -> None:
+    from sec_xbrl_warehouse.ingestion.filing_downloader import _safe_package_name
+
+    with pytest.raises(ArtifactIntegrityError, match="Unsafe package member path"):
+        _safe_package_name(name)

@@ -107,6 +107,8 @@ class QueryService:
         offset: int = 0,
         include_dimensions: bool = False,
     ) -> list[dict[str, Any]]:
+        if re.fullmatch(r"[a-z][a-z0-9_]{0,127}", metric) is None:
+            raise ValueError("Invalid metric code")
         if metric in self.derived:
             return self._derived_series(
                 cik=cik,

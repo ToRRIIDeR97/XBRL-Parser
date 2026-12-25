@@ -66,21 +66,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "frame-ancestors 'none'; form-action 'self'"
     )
 
-    @app.middleware("http")
-    async def security_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
+    def add_security_headers(response: Response, path: str) -> Response:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault(
             "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
         )
-        path = request.scope["path"]
         if not (path.startswith("/docs") or path.startswith("/redoc")):
             response.headers.setdefault("Content-Security-Policy", _STRICT_CSP)
         return response
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        return add_security_headers(await call_next(request), request.scope["path"])
 
     @app.middleware("http")
     async def protect_queries(
@@ -97,10 +98,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 f"Bearer {settings.api_key.get_secret_value()}".encode(),
             )
         ):
-            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+            return add_security_headers(
+                JSONResponse({"detail": "Unauthorized"}, status_code=401), path
+            )
         capacity = readiness_slots if path == "/health/ready" else slots
         if capacity.locked():
-            return JSONResponse({"detail": "Query capacity reached"}, status_code=503)
+            return add_security_headers(
+                JSONResponse({"detail": "Query capacity reached"}, status_code=503), path
+            )
         async with capacity:
             return await call_next(request)
 

@@ -57,3 +57,12 @@ def test_unprojectable_typed_dimensions_are_reported_as_exclusions() -> None:
         ],
     )
     assert result["excluded"] == {"arelle_typed_dimensions": 1}
+
+
+def test_html_text_normalization_matches_plain_text_projection() -> None:
+    from sec_xbrl_warehouse.validation.filing_reconciliation import _text
+
+    assert _text("<p>Hello <b>world</b></p>") == "Hello world"
+    assert _text("<script>var x = 1;</script><p>Visible</p>") == "Visible"
+    assert _text("plain  text") == "plain text"
+    assert _text(None) is None

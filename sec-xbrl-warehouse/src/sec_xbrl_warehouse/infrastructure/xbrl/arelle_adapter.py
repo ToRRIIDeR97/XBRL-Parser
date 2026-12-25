@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import multiprocessing
+import os
 import re
 import sys
 import tempfile
@@ -13,10 +14,11 @@ import time
 from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from urllib.request import BaseHandler
+from urllib.request import BaseHandler, url2pathname
 
 from pydantic import SecretStr
 
@@ -38,6 +40,7 @@ from sec_xbrl_warehouse.domain.xbrl import (
     XbrlUnit,
 )
 from sec_xbrl_warehouse.exceptions import XbrlExtractionError
+from sec_xbrl_warehouse.infrastructure.storage.hashing import fast_json_hash
 from sec_xbrl_warehouse.infrastructure.xbrl import sec_transforms
 from sec_xbrl_warehouse.infrastructure.xbrl.extraction_io import read_bundle, write_json
 from sec_xbrl_warehouse.infrastructure.xbrl.taxonomy_packages import (
@@ -179,6 +182,8 @@ class ArelleExtractor:
                     links.setdefault(fact_id, []).append(footnote.footnote_id)
             facts = tuple(
                 fact.model_copy(update={"footnote_ids": tuple(sorted(links.get(fact.fact_id, ())))})
+                if links.get(fact.fact_id)
+                else fact
                 for fact in facts
             )
             relationships = self._extract_relationships(model_xbrl, facts, footnotes)
@@ -549,6 +554,9 @@ class ArelleExtractor:
         accession: str = "",
     ) -> tuple[XbrlFact, ...]:
         facts: list[XbrlFact] = []
+        unit_cache: dict[int, XbrlUnit | None] = {}
+        dimension_hash_cache: dict[int, str] = {}
+        empty_dimension_hash = _context_dimension_hash(None)
         for fact in model_xbrl.factsInInstance:
             concept = fact.concept
             if concept is None:
@@ -579,18 +587,32 @@ class ArelleExtractor:
             )
             if failed and is_numeric:
                 value_kind = FactValueKind.NUMERIC
-            unit = _fact_unit(fact)
-            dimension_hash = _context_dimension_hash(context)
+            unit_object = getattr(fact, "unit", None)
+            if unit_object is None:
+                unit = None
+            else:
+                unit_key = id(unit_object)
+                if unit_key not in unit_cache:
+                    unit_cache[unit_key] = _fact_unit(fact)
+                unit = unit_cache[unit_key]
+            if context is None:
+                dimension_hash = empty_dimension_hash
+            else:
+                context_key = id(context)
+                cached_hash = dimension_hash_cache.get(context_key)
+                if cached_hash is None:
+                    cached_hash = _context_dimension_hash(context)
+                    dimension_hash_cache[context_key] = cached_hash
+                dimension_hash = cached_hash
             fact_qname = fact.qname
+            namespace = str(getattr(fact_qname, "namespaceURI", "") or "")
             facts.append(
                 XbrlFact(
                     fact_id="",
-                    concept_namespace=str(getattr(fact_qname, "namespaceURI", "") or ""),
+                    concept_namespace=namespace,
                     concept_name=str(getattr(fact_qname, "localName", "") or ""),
                     concept_qname=str(fact_qname),
-                    taxonomy_version=_taxonomy_version(
-                        str(getattr(fact_qname, "namespaceURI", "") or ""), model_xbrl
-                    ),
+                    taxonomy_version=_taxonomy_version(namespace, model_xbrl),
                     context_id=str(fact.contextID or ""),
                     context_hash=context.context_hash if context else "",
                     unit=unit,
@@ -634,6 +656,7 @@ class ArelleExtractor:
         footnotes: tuple[XbrlFootnote, ...],
     ) -> tuple[XbrlRelationship, ...]:
         relationships: list[XbrlRelationship] = []
+        endpoint_cache: dict[tuple[str, int], str] = {}
         fact_ids_by_source = _fact_ids_by_source(facts)
         footnote_ids_by_resource = _footnote_ids_by_resource(model_xbrl, fact_ids_by_source)
         known_footnotes = {footnote.footnote_id for footnote in footnotes}
@@ -664,7 +687,7 @@ class ArelleExtractor:
                     if getattr(from_obj, "qname", None) is None:
                         continue
                     from_name = str(from_obj.qname)
-                    to_name = _resource_endpoint(relationship_type, to_obj)
+                    to_name = _resource_endpoint(relationship_type, to_obj, cache=endpoint_cache)
                 else:
                     if (
                         getattr(from_obj, "qname", None) is None
@@ -672,34 +695,71 @@ class ArelleExtractor:
                     ):
                         continue
                     from_name, to_name = str(from_obj.qname), str(to_obj.qname)
+                link_role = str(getattr(rel, "linkrole", "") or "")
+                arc_role = str(getattr(rel, "arcrole", "") or "")
+                order = _decimal_or_default(getattr(rel, "orderDecimal", None))
+                priority = _optional_int(getattr(rel, "priority", None))
+                weight = _decimal_or_default(getattr(rel, "weightDecimal", None), default=None)
+                preferred_label = getattr(rel, "preferredLabel", None) or None
+                use = getattr(rel, "use", None) or None
+                closed_value = (
+                    getattr(rel, "isClosed", None)
+                    if relationship_type == RelationshipType.DEFINITION
+                    else None
+                )
+                usable_value = (
+                    getattr(rel, "isUsable", None)
+                    if relationship_type == RelationshipType.DEFINITION
+                    else None
+                )
+                closed = bool(closed_value) if closed_value is not None else None
+                usable = bool(usable_value) if usable_value is not None else None
+                target_role = _target_role(rel)
+                context_element = _context_element(rel)
+                attributes = _arc_attributes(rel)
+                source_document = _document_name(getattr(rel, "modelDocument", None))
+                relationship_id = fast_json_hash(
+                    {
+                        "relationship_type": relationship_type.value,
+                        "link_role_uri": link_role,
+                        "arc_role_uri": arc_role,
+                        "from_qname": from_name,
+                        "to_qname": to_name,
+                        "order": str(order),
+                        "priority": priority,
+                        "weight": str(weight) if weight is not None else None,
+                        "preferred_label": preferred_label,
+                        "use": use,
+                        "closed": closed,
+                        "usable": usable,
+                        "target_role": target_role,
+                        "context_element": context_element,
+                        "attributes": attributes,
+                        "source_document": source_document,
+                    }
+                )
                 relationships.append(
                     XbrlRelationship(
-                        relationship_id="",
+                        relationship_id=relationship_id,
                         relationship_type=relationship_type,
-                        link_role_uri=str(getattr(rel, "linkrole", "") or ""),
-                        arc_role_uri=str(getattr(rel, "arcrole", "") or ""),
+                        link_role_uri=link_role,
+                        arc_role_uri=arc_role,
                         from_qname=from_name,
                         to_qname=to_name,
-                        order=_decimal_or_default(getattr(rel, "orderDecimal", None)),
-                        priority=_optional_int(getattr(rel, "priority", None)),
-                        weight=_decimal_or_default(
-                            getattr(rel, "weightDecimal", None), default=None
-                        ),
-                        preferred_label=getattr(rel, "preferredLabel", None) or None,
-                        use=getattr(rel, "use", None) or None,
-                        closed=getattr(rel, "isClosed", None)
-                        if relationship_type == RelationshipType.DEFINITION
-                        else None,
-                        usable=getattr(rel, "isUsable", None)
-                        if relationship_type == RelationshipType.DEFINITION
-                        else None,
-                        target_role=_target_role(rel),
-                        context_element=_context_element(rel),
-                        attributes=_arc_attributes(rel),
-                        source_document=_document_name(getattr(rel, "modelDocument", None)),
+                        order=order,
+                        priority=priority,
+                        weight=weight,
+                        preferred_label=preferred_label,
+                        use=use,
+                        closed=closed,
+                        usable=usable,
+                        target_role=target_role,
+                        context_element=context_element,
+                        attributes=attributes,
+                        source_document=source_document,
                     )
                 )
-        return _assign_relationship_ids(tuple(relationships))
+        return tuple(relationships)
 
     def _extract_footnotes(
         self,
@@ -1071,9 +1131,23 @@ def _restrict_taxonomy_access(cache: Any, settings: Settings) -> None:
             if local_schema is not None:
                 return str(local_schema)
         if parsed.scheme not in {"http", "https"}:
-            if parsed.scheme not in {"", "file"}:
+            drive_path = (
+                os.name == "nt"
+                and len(normalized) > 1
+                and normalized[0].isalpha()
+                and normalized[1] == ":"
+            )
+            if parsed.scheme not in {"", "file"} and not drive_path:
                 raise XbrlExtractionError(f"Unsupported taxonomy URI: {normalized}")
-            local = Path(normalized.removeprefix("file://")).resolve()
+            if drive_path:
+                local_text = normalized
+            elif os.name == "nt" and parsed.scheme == "file":
+                local_text = url2pathname(parsed.path)
+                if parsed.netloc not in {"", "localhost"}:
+                    local_text = f"\\\\{parsed.netloc}{local_text}"
+            else:
+                local_text = normalized.removeprefix("file://")
+            local = Path(local_text).resolve()
             roots = (
                 getattr(cache, "_filing_root", settings.temp_dir),
                 settings.arelle_cache_dir,
@@ -1330,12 +1404,11 @@ def _tuple_path(fact: Any) -> str | None:
 
 
 def _assign_fact_identity(facts: list[XbrlFact], *, accession: str = "") -> list[XbrlFact]:
-    groups: dict[tuple[object, ...], list[XbrlFact]] = {}
+    groups: dict[str, list[XbrlFact]] = {}
     for fact in facts:
-        key = (_fact_duplicate_hash(fact),)
-        groups.setdefault(key, []).append(fact)
+        groups.setdefault(_fact_duplicate_hash(fact), []).append(fact)
     ordered: list[XbrlFact] = []
-    for group in groups.values():
+    for duplicate_hash, group in groups.items():
         group.sort(
             key=lambda item: (
                 item.source_document,
@@ -1343,7 +1416,6 @@ def _assign_fact_identity(facts: list[XbrlFact], *, accession: str = "") -> list
                 item.source_attributes.get("source_path", ""),
             )
         )
-        duplicate_hash = _fact_duplicate_hash(group[0])
         for ordinal, fact in enumerate(group, start=1):
             fact = fact.model_copy(
                 update={
@@ -1358,7 +1430,7 @@ def _assign_fact_identity(facts: list[XbrlFact], *, accession: str = "") -> list
 
 
 def _fact_duplicate_hash(fact: XbrlFact) -> str:
-    return semantic_hash(
+    return fast_json_hash(
         {
             "concept": [fact.concept_namespace, fact.concept_name],
             "context": fact.context_hash,
@@ -1374,7 +1446,7 @@ def _fact_duplicate_hash(fact: XbrlFact) -> str:
 
 
 def _fact_id(fact: XbrlFact, ordinal: int, *, accession: str = "") -> str:
-    return semantic_hash(
+    return fast_json_hash(
         {
             "accession": accession,
             "concept": [fact.concept_namespace, fact.concept_name],
@@ -1387,23 +1459,6 @@ def _fact_id(fact: XbrlFact, ordinal: int, *, accession: str = "") -> str:
             "ordinal": ordinal,
         }
     )
-
-
-def _assign_relationship_ids(
-    relationships: tuple[XbrlRelationship, ...],
-) -> tuple[XbrlRelationship, ...]:
-    result = []
-    for relationship in relationships:
-        result.append(
-            relationship.model_copy(
-                update={
-                    "relationship_id": semantic_hash(
-                        relationship.model_dump(mode="json", exclude={"relationship_id"})
-                    )
-                }
-            )
-        )
-    return tuple(result)
 
 
 def _extract_footnote_objects(
@@ -1465,7 +1520,7 @@ def _footnote_ids_by_resource(
 
 
 def _footnote_identity(resource: Any, fact_ids: Iterable[str]) -> str:
-    return semantic_hash(
+    return fast_json_hash(
         {
             "text": getattr(resource, "textValue", None) or "",
             "html": _xml(resource),
@@ -1476,8 +1531,18 @@ def _footnote_identity(resource: Any, fact_ids: Iterable[str]) -> str:
     )
 
 
-def _resource_endpoint(relationship_type: RelationshipType, resource: Any) -> str:
-    identity = semantic_hash(
+def _resource_endpoint(
+    relationship_type: RelationshipType,
+    resource: Any,
+    *,
+    cache: dict[tuple[str, int], str] | None = None,
+) -> str:
+    if cache is not None:
+        key = (relationship_type.value, id(resource))
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+    identity = fast_json_hash(
         {
             "type": relationship_type.value,
             "role": getattr(resource, "role", None),
@@ -1486,7 +1551,10 @@ def _resource_endpoint(relationship_type: RelationshipType, resource: Any) -> st
             "xml": _xml(resource),
         }
     )
-    return f"{relationship_type.value}:{identity}"
+    result = f"{relationship_type.value}:{identity}"
+    if cache is not None:
+        cache[(relationship_type.value, id(resource))] = result
+    return result
 
 
 def _standard_namespaces(model_xbrl: Any) -> set[str]:
@@ -1500,8 +1568,7 @@ def _standard_namespaces(model_xbrl: Any) -> set[str]:
         "http://www.w3.org/1999/xlink",
         "http://www.w3.org/XML/1998/namespace",
     }
-    for qname in model_xbrl.qnameConcepts:
-        namespace = str(qname.namespaceURI or "")
+    for namespace in {str(qname.namespaceURI or "") for qname in model_xbrl.qnameConcepts}:
         if urlsplit(namespace).hostname in {
             "fasb.org",
             "xbrl.fasb.org",
@@ -1515,9 +1582,14 @@ def _standard_namespaces(model_xbrl: Any) -> set[str]:
     return standard
 
 
-def _taxonomy_version(namespace: str, model_xbrl: Any) -> str | None:
+@lru_cache(maxsize=4096)
+def _taxonomy_version_cached(namespace: str) -> str | None:
     matches = re.findall(r"(?<!\d)(?:19|20)\d{2}(?:-\d{2}-\d{2})?(?!\d)", namespace)
     return matches[-1] if matches else None
+
+
+def _taxonomy_version(namespace: str, model_xbrl: Any = None) -> str | None:
+    return _taxonomy_version_cached(namespace)
 
 
 def _context_semantic_hash(
@@ -1532,7 +1604,7 @@ def _context_semantic_hash(
     segment_xml: str | None = None,
     scenario_xml: str | None = None,
 ) -> str:
-    return semantic_hash(
+    return fast_json_hash(
         {
             "entity": [entity_scheme, entity_identifier],
             "period": [period_kind, period_start, period_end, period_instant],
@@ -1613,21 +1685,6 @@ def _extract_codes(message: str) -> str:
         codes = match.group(1).strip("'\"[]")
         return codes.split(",")[0] if codes else "ARELLE_UNCLASSIFIED"
     return "ARELLE_UNCLASSIFIED"
-
-
-def _qname_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    try:
-        qname = getattr(value, "qname", None)
-        if qname is not None:
-            return str(qname)
-        tag = getattr(value, "tag", None)
-        if isinstance(tag, str) and "}" in tag:
-            return tag.split("}")[-1]
-        return None
-    except Exception:
-        return None
 
 
 def _qname_attribute(value: Any, name: str) -> Any:

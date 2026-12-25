@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -23,6 +24,18 @@ def _validate_max_bytes(max_bytes: int | None) -> None:
         raise ValueError("max_bytes must be non-negative")
 
 
+def _extended_path(path: Path) -> Path:
+    if os.name != "nt":
+        return path
+    resolved = path.resolve()
+    text = str(resolved)
+    if text.startswith("\\\\?\\"):
+        return resolved
+    if text.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + text[2:])
+    return Path("\\\\?\\" + text)
+
+
 class LocalObjectStore:
     def __init__(self, root: Path, bucket: str = "sec-xbrl") -> None:
         self.root = root
@@ -30,7 +43,7 @@ class LocalObjectStore:
 
     @property
     def bucket_root(self) -> Path:
-        return self.root / self.bucket
+        return _extended_path(self.root / self.bucket)
 
     def ensure_bucket(self) -> None:
         self.bucket_root.mkdir(parents=True, exist_ok=True)

@@ -33,15 +33,18 @@ def canonical_series(
 ) -> dict[str, Any]:
     if cik < 0 or (filed_from and filed_to and filed_from > filed_to):
         raise HTTPException(status_code=422, detail="Invalid company or filing date range")
-    rows = service.canonical_series(
-        cik=cik,
-        metric=metric,
-        filed_from=filed_from,
-        filed_to=filed_to,
-        limit=limit,
-        offset=offset,
-        include_dimensions=include_dimensions,
-    )
+    try:
+        rows = service.canonical_series(
+            cik=cik,
+            metric=metric,
+            filed_from=filed_from,
+            filed_to=filed_to,
+            limit=limit,
+            offset=offset,
+            include_dimensions=include_dimensions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "cik": cik,
         "metric": metric,

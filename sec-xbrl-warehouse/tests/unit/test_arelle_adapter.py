@@ -30,7 +30,10 @@ def bundle() -> object:
         filed_date=date(2026, 2, 15),
         archive_directory_url="https://www.sec.gov/Archives/edgar/data/1/1",
     )
-    return extractor.extract(FIXTURE, filing)
+    try:
+        return extractor.extract(FIXTURE, filing)
+    finally:
+        extractor.close()
 
 
 def test_simple_fixture_extracts_core_entities(bundle) -> None:

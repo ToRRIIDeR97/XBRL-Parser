@@ -5,6 +5,7 @@ import os
 import sys
 from collections.abc import Callable
 from typing import IO, Any
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -247,7 +248,7 @@ class WarehouseTools:
     def get_canonical_facts(self, args: Params) -> Any:
         metric = str(_required(args, "metric"))
         params = _pick(args, "filed_from", "filed_to", "include_dimensions", "limit", "offset")
-        return self._get(f"/v1/facts/canonical/{_cik(args)}/{metric}", params)
+        return self._get(f"/v1/facts/canonical/{_cik(args)}/{quote(metric, safe='')}", params)
 
     def _get(self, path: str, params: Params | None = None) -> Any:
         query = {
@@ -373,6 +374,10 @@ def serve(tools: WarehouseTools, stdin: IO[str], stdout: IO[str]) -> None:
 
 def main() -> None:
     base_url = os.environ.get("XBRL_MCP_API_URL", "http://127.0.0.1:8080")
+    parsed = urlsplit(base_url)
+    loopback = (parsed.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
+        raise SystemExit("XBRL_MCP_API_URL must use HTTPS unless it targets loopback")
     headers = {}
     if api_key := os.environ.get("XBRL_API_KEY", "").strip():
         headers["Authorization"] = f"Bearer {api_key}"

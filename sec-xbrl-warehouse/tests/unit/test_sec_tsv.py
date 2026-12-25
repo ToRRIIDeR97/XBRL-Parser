@@ -314,6 +314,8 @@ def test_quoted_tsv_is_bounded_and_preserves_physical_source_lines(tmp_path):
     )
     with pytest.raises(SchemaDriftError, match="Extra fields"):
         list(bounded_tsv_lines(io.BytesIO(b'a\t"quoted\tvalue"\t0\textra\n'), 100, "dim.tsv", 3))
+    with pytest.raises(SchemaDriftError, match="Extra fields"):
+        list(bounded_tsv_lines(io.BytesIO(b"a\tb\tc\td\n"), 100, "dim.tsv", 3))
     with pytest.raises(ArtifactIntegrityError, match="byte budget"):
         list(bounded_tsv_lines(io.BytesIO(b'a\t"' + b"x\n" * 40 + b'"\t0\n'), 32, "dim.tsv", 3))
     with pytest.raises(csv.Error):

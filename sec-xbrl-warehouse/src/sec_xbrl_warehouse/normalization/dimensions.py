@@ -56,14 +56,3 @@ def _canonical_dimensions_hash(ordered: tuple[DimensionMember, ...]) -> str:
 
 def dimensions_hash(dimensions: Iterable[DimensionMember]) -> str:
     return _canonical_dimensions_hash(canonicalize_dimensions(dimensions))
-
-
-def is_consolidated_context(dimensions: Iterable[DimensionMember]) -> bool:
-    """A dimensionless context is a candidate for a consolidated fact.
-
-    This is deliberately not treated as universally authoritative: some filings
-    use dimensions even for the consolidated total, and some dimensions describe
-    legal/entity presentation rather than a segment. Mapping/query layers must
-    inspect the filing's presentation and calculation context.
-    """
-    return not tuple(dimensions)

@@ -41,19 +41,3 @@ def normalize_unit(fact: XbrlFact) -> str | None:
     if fact.unit is None:
         return None
     return _normalize_unit_measures(fact.unit.numerator_measures, fact.unit.denominator_measures)
-
-
-def fact_semantic_key(fact: XbrlFact) -> tuple[object, ...]:
-    """Key suitable for bulk-vs-Arelle fact reconciliation."""
-    return (
-        fact.concept_namespace,
-        fact.concept_name,
-        fact.taxonomy_version,
-        fact.period_kind.value,
-        fact.period_start,
-        fact.period_end,
-        fact.period_instant,
-        normalize_unit(fact),
-        fact.dimension_hash,
-        fact.language,
-    )

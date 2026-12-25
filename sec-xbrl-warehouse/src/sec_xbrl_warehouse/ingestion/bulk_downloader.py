@@ -120,6 +120,7 @@ def validate_zip_integrity(path: Path, settings: Settings | None = None) -> None
                     or ".." in member.parts
                     or "\\" in name
                     or PureWindowsPath(name).drive
+                    or any(ord(char) < 32 or ord(char) == 127 for char in name)
                 ):
                     raise ArtifactIntegrityError(f"Unsafe ZIP member: {name}")
                 lowered = name.lower()

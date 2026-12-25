@@ -272,6 +272,13 @@ def test_gdrive_package_only_delete_and_safety_guards() -> None:
         store.exists("../escape")
     with pytest.raises(ConfigurationError, match="non-Google"):
         _require_google_https("https://evil.example.com/drive/v3/files")
+    for url in (
+        "https://www.googleapis.com:444/drive/v3/files",
+        "https://user:pass@www.googleapis.com/drive/v3/files",
+        "https://www.googleapis.com:bad/drive/v3/files",
+    ):
+        with pytest.raises(ConfigurationError, match="non-Google"):
+            _require_google_https(url)
 
 
 def test_gdrive_factory_and_production_validation() -> None:

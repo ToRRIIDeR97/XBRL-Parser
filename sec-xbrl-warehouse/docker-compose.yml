@@ -134,6 +134,7 @@ services:
       XBRL_POSTGRES_DSN: ${XBRL_API_POSTGRES_DSN:-postgresql+asyncpg://xbrl_api:xbrl_api_dev_password@postgres:5432/xbrl_control}
       XBRL_CLICKHOUSE_HOST: clickhouse
       XBRL_CLICKHOUSE_PORT: 8123
+      XBRL_CLICKHOUSE_SECURE: ${XBRL_CLICKHOUSE_SECURE:-false}
       XBRL_ENV: ${XBRL_ENV:-development}
       XBRL_API_KEY: ${XBRL_API_KEY:-}
       XBRL_API_MAX_CONCURRENCY: ${XBRL_API_MAX_CONCURRENCY:-4}

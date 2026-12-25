@@ -174,7 +174,8 @@ def test_api_rejects_malformed_keys_without_a_query() -> None:
     warehouse = Warehouse()
     app = create_app()
     app.dependency_overrides[get_query_service] = lambda: QueryService(warehouse)
-    with TestClient(app, raise_server_exceptions=False) as client:
+    client = TestClient(app, raise_server_exceptions=False)
+    try:
         for key in ("sec-1", "ESEF-1", "esef-" + "x" * 124, "esef-a%20b", "esef-a%27b"):
             for suffix in ("", "/cover-page", "/segments", "/text-blocks"):
                 assert client.get(f"/v1/filings/{key}{suffix}").status_code == 422
@@ -183,3 +184,5 @@ def test_api_rejects_malformed_keys_without_a_query() -> None:
         for suffix in ("/cover-page", "/segments", "/text-blocks"):
             assert client.get(f"/v1/filings/{ESEF_KEY}{suffix}").status_code in {200, 404}
         assert all(parameters.get("accession") == ESEF_KEY for _, parameters in warehouse.queries)
+    finally:
+        client.close()

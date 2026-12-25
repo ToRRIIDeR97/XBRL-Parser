@@ -110,15 +110,10 @@ def test_taxonomy_transport_enforces_authority_and_stream_budgets(monkeypatch):
         handler.https_request(Request("https://www.sec.gov/c.xsd"))
 
 
-def test_cache_helper_rejects_escape_and_symlink(tmp_path):
+def _offline_cache(tmp_path):
     from types import SimpleNamespace
 
-    import pytest
     from arelle.WebCache import WebCache
-
-    from sec_xbrl_warehouse.config import Settings
-    from sec_xbrl_warehouse.exceptions import XbrlExtractionError
-    from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import _restrict_taxonomy_access
 
     cache = WebCache(
         SimpleNamespace(
@@ -131,12 +126,39 @@ def test_cache_helper_rejects_escape_and_symlink(tmp_path):
         None,
     )
     cache.workOffline = True
+    return cache
+
+
+def test_cache_helper_rejects_escape(tmp_path):
+    import pytest
+
+    from sec_xbrl_warehouse.config import Settings
+    from sec_xbrl_warehouse.exceptions import XbrlExtractionError
+    from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import _restrict_taxonomy_access
+
+    cache = _offline_cache(tmp_path)
     root = tmp_path / "cache"
     (root / "https/www.sec.gov").mkdir(parents=True)
     (tmp_path / "outside.xsd").write_text("harmless")
     _restrict_taxonomy_access(cache, Settings(arelle_offline=True))
     with pytest.raises(XbrlExtractionError, match="escapes"):
         cache.getfilename("https://www.sec.gov/../../../outside.xsd")
+
+
+def test_cache_helper_rejects_symlink_escape(tmp_path, symlink_supported):
+    import pytest
+
+    from sec_xbrl_warehouse.config import Settings
+    from sec_xbrl_warehouse.exceptions import XbrlExtractionError
+    from sec_xbrl_warehouse.infrastructure.xbrl.arelle_adapter import _restrict_taxonomy_access
+
+    if not symlink_supported:
+        pytest.skip("symlink creation requires privileges on this platform")
+    cache = _offline_cache(tmp_path)
+    root = tmp_path / "cache"
+    (root / "https/www.sec.gov").mkdir(parents=True)
+    (tmp_path / "outside.xsd").write_text("harmless")
+    _restrict_taxonomy_access(cache, Settings(arelle_offline=True))
     (root / "https/www.sec.gov/link.xsd").symlink_to(tmp_path / "outside.xsd")
     with pytest.raises(XbrlExtractionError, match="escapes"):
         cache.getfilename("https://www.sec.gov/link.xsd")

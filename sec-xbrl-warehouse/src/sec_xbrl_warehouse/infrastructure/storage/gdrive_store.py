@@ -41,6 +41,7 @@ _PACKAGE_KEY_PATTERN = re.compile(
     r"^bronze/[a-z][a-z0-9]{1,15}/filings/[0-9]+/[A-Za-z0-9._-]+/packages/sha256=[0-9a-f]{64}/package\.zip$"
 )
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+_KEY_CACHE_MAX = 4096
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,17 @@ def _key_hash(normalized_key: str) -> str:
 
 def _require_google_https(url: str) -> str:
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in _ALLOWED_HOSTS:
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ConfigurationError(f"Refusing non-Google Drive URL: {url}") from exc
+    if (
+        parsed.scheme != "https"
+        or (parsed.hostname or "").lower() not in _ALLOWED_HOSTS
+        or port not in {None, 443}
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         raise ConfigurationError(
             f"Refusing non-Google Drive URL: {parsed.scheme}://{parsed.netloc}"
         )
@@ -797,7 +808,10 @@ class GoogleDriveObjectStore:
 
     def _cache_put(self, entry: _DriveEntry) -> None:
         with self._cache_lock:
+            self._key_cache.pop(entry.key, None)
             self._key_cache[entry.key] = entry
+            while len(self._key_cache) > _KEY_CACHE_MAX:
+                self._key_cache.pop(next(iter(self._key_cache)))
 
     def _cache_evict(self, normalized_key: str) -> None:
         with self._cache_lock:

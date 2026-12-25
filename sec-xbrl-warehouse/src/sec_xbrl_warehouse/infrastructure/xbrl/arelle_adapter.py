@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import multiprocessing
+import os
 import re
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from urllib.request import BaseHandler
+from urllib.request import BaseHandler, url2pathname
 
 from pydantic import SecretStr
 
@@ -1226,9 +1227,23 @@ def _restrict_taxonomy_access(cache: Any, settings: Settings) -> None:
             if local_schema is not None:
                 return str(local_schema)
         if parsed.scheme not in {"http", "https"}:
-            if parsed.scheme not in {"", "file"}:
+            drive_path = (
+                os.name == "nt"
+                and len(normalized) > 1
+                and normalized[0].isalpha()
+                and normalized[1] == ":"
+            )
+            if parsed.scheme not in {"", "file"} and not drive_path:
                 raise XbrlExtractionError(f"Unsupported taxonomy URI: {normalized}")
-            local = Path(normalized.removeprefix("file://")).resolve()
+            if drive_path:
+                local_text = normalized
+            elif os.name == "nt" and parsed.scheme == "file":
+                local_text = url2pathname(parsed.path)
+                if parsed.netloc not in {"", "localhost"}:
+                    local_text = f"\\\\{parsed.netloc}{local_text}"
+            else:
+                local_text = normalized.removeprefix("file://")
+            local = Path(local_text).resolve()
             roots = (
                 getattr(cache, "_filing_root", settings.temp_dir),
                 settings.arelle_cache_dir,
@@ -1777,22 +1792,6 @@ def _extract_codes(message: str) -> str:
         codes = match.group(1).strip("'\"[]")
         return codes.split(",")[0] if codes else "ARELLE_UNCLASSIFIED"
     return "ARELLE_UNCLASSIFIED"
-
-
-def _qname_str(value: Any) -> str | None:
-    """Render an Arelle QName or lxml element without truth-testing it."""
-    if value is None:
-        return None
-    try:
-        qname = getattr(value, "qname", None)
-        if qname is not None:
-            return str(qname)
-        tag = getattr(value, "tag", None)
-        if isinstance(tag, str) and "}" in tag:
-            return tag.split("}")[-1]
-        return None
-    except Exception:
-        return None
 
 
 def _qname_attribute(value: Any, name: str) -> Any:
